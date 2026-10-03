@@ -35,6 +35,7 @@ public:
   friend class FloatType;
   friend class BooleanType;
   friend class CharType;
+  friend class DateType;
   friend class VectorType;
 
   Value() = default;
@@ -115,6 +116,8 @@ public:
 
 public:
   void set_int(int val);
+  /// 设置日期值，date_value 的形式是 YYYYMMDD
+  void set_date(int date_value);
   void set_float(float val);
   void set_string(const char *s, int len = 0);
   void set_empty_string(int len);

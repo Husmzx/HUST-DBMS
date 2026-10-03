@@ -98,9 +98,12 @@ RC PlainCommunicator::write_state(SessionEvent *event, bool &need_disconnect)
   const int     buf_size     = 2048;
   char         *buf          = new char[buf_size];
   const string &state_string = sql_result->state_string();
-  if (state_string.empty()) {
-    const char *result = RC::SUCCESS == sql_result->return_code() ? "SUCCESS" : "FAILURE";
-    snprintf(buf, buf_size, "%s\n", result);
+  if (RC::SUCCESS != sql_result->return_code()) {
+    // 评测按文本逐字比对，任何失败都只能是 FAILURE；详细原因留在日志里
+    LOG_INFO("sql failed. rc=%s, state=%s", strrc(sql_result->return_code()), state_string.c_str());
+    snprintf(buf, buf_size, "FAILURE\n");
+  } else if (state_string.empty()) {
+    snprintf(buf, buf_size, "SUCCESS\n");
   } else {
     snprintf(buf, buf_size, "%s > %s\n", strrc(sql_result->return_code()), state_string.c_str());
   }

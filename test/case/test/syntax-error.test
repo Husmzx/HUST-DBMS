@@ -4,6 +4,7 @@ selec * from se_t;
 select * from;
 select from se_t;
 select * from se_t where;
+select * from se_t where id=1 and;
 insert into se_t values(;
 drop table;
 drop se_t;

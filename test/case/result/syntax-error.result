@@ -9,6 +9,8 @@ select from se_t;
 FAILURE
 select * from se_t where;
 FAILURE
+select * from se_t where id=1 and;
+FAILURE
 insert into se_t values(;
 FAILURE
 drop table;

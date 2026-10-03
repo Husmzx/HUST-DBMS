@@ -1,0 +1,62 @@
+-- echo init
+create table ag(id int, num int, price float, addr char(4), birthday date);
+create index index_id on ag(id);
+insert into ag values(1,18,10.0,'abc','2020-01-01');
+insert into ag values(2,15,20.0,'abc','2010-01-11');
+insert into ag values(3,12,30.0,'def','2021-01-21');
+insert into ag values(4,15,30.0,'dei','2021-01-31');
+
+-- echo 1. header format and letter case
+select count(1) from ag;
+select count(id) from ag;
+select max(ag.num) from ag;
+SELECT MAX(Num) FROM ag;
+select Min(price), COUNT(*) from ag;
+
+-- echo 2. where clause, with and without the index
+select count(*) from ag where num>15;
+select count(*) from ag where addr='abc';
+select max(num) from ag where id=2;
+select count(*) from ag where id<>2;
+select min(price) from ag where id>1 and num<=15;
+
+-- echo 3. nothing matches
+select count(*) from ag where id>100;
+select max(num) from ag where id>100;
+select min(addr) from ag where id>100;
+select avg(price) from ag where id>100;
+select count(*), max(num) from ag where id>100;
+
+-- echo 4. empty table
+create table ae(id int, x int);
+select count(*) from ae;
+select max(x) from ae;
+select avg(x) from ae;
+select min(x), count(x) from ae;
+
+-- echo 5. rounding of avg
+create table av(x int, p float);
+insert into av values(1,0.625);
+insert into av values(2,0.625);
+insert into av values(4,0.625);
+select avg(x) from av;
+select avg(p) from av;
+select avg(x), avg(p) from av;
+
+-- echo 6. date columns
+select max(birthday) from ag;
+select min(birthday) from ag;
+
+-- echo 7. aggregates follow updates and deletes
+update ag set num=100 where id=1;
+select max(num) from ag;
+delete from ag where id=1;
+select max(num), count(*) from ag;
+select avg(num) from ag;
+
+-- echo 8. wrong usage still fails and the server keeps going
+select max(addr, num) from ag;
+select sum(*) from ag;
+select foo(num) from ag;
+select max(num) from no_such_table;
+select count(*) from ag;

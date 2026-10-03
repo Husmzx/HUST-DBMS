@@ -82,10 +82,15 @@ RC ScalarGroupByPhysicalOperator::open(Trx *trx)
     return rc;
   }
 
-  // 得到最终聚合后的值
-  if (group_value_) {
-    rc = evaluate(*group_value_);
+  // 没有 GROUP BY 的聚合，即使一行数据都没有，也要输出一行（count 是 0，其它是 NULL），这一点和有 GROUP BY 的不同
+  if (group_value_ == nullptr) {
+    AggregatorList aggregator_list;
+    create_aggregator_list(aggregator_list);
+    group_value_ = make_unique<GroupValueType>(std::move(aggregator_list), CompositeTuple());
   }
+
+  // 得到最终聚合后的值
+  rc = evaluate(*group_value_);
 
   emitted_ = false;
   return rc;

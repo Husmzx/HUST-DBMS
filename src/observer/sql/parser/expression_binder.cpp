@@ -438,7 +438,12 @@ RC ExpressionBinder::bind_aggregate_expression(
   }
 
   auto aggregate_expr = make_unique<AggregateExpr>(aggregate_type, std::move(child_expr));
-  aggregate_expr->set_name(unbound_aggregate_expr->name());
+  if (aggregate_expr->child()->type() == ExprType::FIELD && context_.query_tables().size() == 1) {
+    // 单表查询的表头不带表名，聚合也一样：max(t.num) 输出 max(num)。函数名保持用户写的样子
+    aggregate_expr->set_name(string(aggregate_name) + "(" + aggregate_expr->child()->name() + ")");
+  } else {
+    aggregate_expr->set_name(unbound_aggregate_expr->name());
+  }
   rc = check_aggregate_expression(*aggregate_expr);
   if (OB_FAIL(rc)) {
     return rc;

@@ -1,0 +1,135 @@
+INIT
+create table ag(id int, num int, price float, addr char(4), birthday date);
+SUCCESS
+create index index_id on ag(id);
+SUCCESS
+insert into ag values(1,18,10.0,'abc','2020-01-01');
+SUCCESS
+insert into ag values(2,15,20.0,'abc','2010-01-11');
+SUCCESS
+insert into ag values(3,12,30.0,'def','2021-01-21');
+SUCCESS
+insert into ag values(4,15,30.0,'dei','2021-01-31');
+SUCCESS
+
+1. HEADER FORMAT AND LETTER CASE
+select count(1) from ag;
+count(1)
+4
+select count(id) from ag;
+count(id)
+4
+select max(ag.num) from ag;
+max(num)
+18
+SELECT MAX(Num) FROM ag;
+MAX(Num)
+18
+select Min(price), COUNT(*) from ag;
+Min(price) | COUNT(*)
+10 | 4
+
+2. WHERE CLAUSE, WITH AND WITHOUT THE INDEX
+select count(*) from ag where num>15;
+count(*)
+1
+select count(*) from ag where addr='abc';
+count(*)
+2
+select max(num) from ag where id=2;
+max(num)
+15
+select count(*) from ag where id<>2;
+count(*)
+3
+select min(price) from ag where id>1 and num<=15;
+min(price)
+20
+
+3. NOTHING MATCHES
+select count(*) from ag where id>100;
+count(*)
+0
+select max(num) from ag where id>100;
+max(num)
+NULL
+select min(addr) from ag where id>100;
+min(addr)
+NULL
+select avg(price) from ag where id>100;
+avg(price)
+NULL
+select count(*), max(num) from ag where id>100;
+count(*) | max(num)
+0 | NULL
+
+4. EMPTY TABLE
+create table ae(id int, x int);
+SUCCESS
+select count(*) from ae;
+count(*)
+0
+select max(x) from ae;
+max(x)
+NULL
+select avg(x) from ae;
+avg(x)
+NULL
+select min(x), count(x) from ae;
+min(x) | count(x)
+NULL | 0
+
+5. ROUNDING OF AVG
+create table av(x int, p float);
+SUCCESS
+insert into av values(1,0.625);
+SUCCESS
+insert into av values(2,0.625);
+SUCCESS
+insert into av values(4,0.625);
+SUCCESS
+select avg(x) from av;
+avg(x)
+2.33
+select avg(p) from av;
+avg(p)
+0.63
+select avg(x), avg(p) from av;
+avg(x) | avg(p)
+2.33 | 0.63
+
+6. DATE COLUMNS
+select max(birthday) from ag;
+max(birthday)
+2021-01-31
+select min(birthday) from ag;
+min(birthday)
+2010-01-11
+
+7. AGGREGATES FOLLOW UPDATES AND DELETES
+update ag set num=100 where id=1;
+SUCCESS
+select max(num) from ag;
+max(num)
+100
+delete from ag where id=1;
+SUCCESS
+select max(num), count(*) from ag;
+max(num) | count(*)
+15 | 3
+select avg(num) from ag;
+avg(num)
+14
+
+8. WRONG USAGE STILL FAILS AND THE SERVER KEEPS GOING
+select max(addr, num) from ag;
+FAILURE
+select sum(*) from ag;
+FAILURE
+select foo(num) from ag;
+FAILURE
+select max(num) from no_such_table;
+FAILURE
+select count(*) from ag;
+count(*)
+3

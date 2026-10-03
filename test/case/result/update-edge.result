@@ -115,3 +115,15 @@ FAILURE
 select * from u where id=4;
 ID | T_NAME | COL1 | COL2
 4 | N4 | 4 | 9
+
+8. INSERT AGAIN WITH A KEY THAT AN UPDATE MOVED AWAY
+update u set id=5 where id=4;
+SUCCESS
+insert into u values(4,'N8',8,8);
+SUCCESS
+select * from u where id=4;
+4 | N8 | 8 | 8
+ID | T_NAME | COL1 | COL2
+select * from u where id=5;
+5 | N4 | 4 | 9
+ID | T_NAME | COL1 | COL2

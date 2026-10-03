@@ -1,0 +1,117 @@
+1. DROP A TABLE WITH INDEX, THEN RECREATE THE SAME TABLE AND THE SAME INDEX
+create table dt_e1(id int, t_name char(4));
+SUCCESS
+create index index_id on dt_e1(id);
+SUCCESS
+insert into dt_e1 values(1,'OB');
+SUCCESS
+insert into dt_e1 values(2,'OC');
+SUCCESS
+select * from dt_e1 where id=1;
+1 | OB
+ID | T_NAME
+drop table dt_e1;
+SUCCESS
+create table dt_e1(id int, t_name char(4));
+SUCCESS
+create index index_id on dt_e1(id);
+SUCCESS
+select * from dt_e1;
+ID | T_NAME
+select * from dt_e1 where id=1;
+ID | T_NAME
+insert into dt_e1 values(3,'OD');
+SUCCESS
+select * from dt_e1 where id=3;
+3 | OD
+ID | T_NAME
+select * from dt_e1 where id=1;
+ID | T_NAME
+
+2. DROPPING ONE TABLE DOES NOT TOUCH ANOTHER TABLE (AND ITS INDEX)
+create table dt_e2a(id int, t_name char(4));
+SUCCESS
+create table dt_e2b(id int, t_name char(4));
+SUCCESS
+create index index_id on dt_e2a(id);
+SUCCESS
+create index index_id on dt_e2b(id);
+SUCCESS
+insert into dt_e2a values(1,'A1');
+SUCCESS
+insert into dt_e2b values(2,'B2');
+SUCCESS
+drop table dt_e2a;
+SUCCESS
+select * from dt_e2a;
+FAILURE
+select * from dt_e2b;
+2 | B2
+ID | T_NAME
+select * from dt_e2b where id=2;
+2 | B2
+ID | T_NAME
+insert into dt_e2b values(3,'B3');
+SUCCESS
+delete from dt_e2b where id=2;
+SUCCESS
+select * from dt_e2b;
+3 | B3
+ID | T_NAME
+select * from dt_e2b where id=3;
+3 | B3
+ID | T_NAME
+
+3. RECREATE A DROPPED TABLE WITH A DIFFERENT SCHEMA
+create table dt_e3(id int, t_name char(4), score float);
+SUCCESS
+insert into dt_e3 values(1,'OB',1.5);
+SUCCESS
+drop table dt_e3;
+SUCCESS
+create table dt_e3(x int);
+SUCCESS
+select * from dt_e3;
+X
+insert into dt_e3 values(7);
+SUCCESS
+select * from dt_e3;
+7
+X
+select t_name from dt_e3;
+FAILURE
+
+4. SYNTAX ERRORS AND INVALID TARGETS
+create table dt_e4(id int);
+SUCCESS
+drop table;
+FAILURE
+drop dt_e4;
+FAILURE
+drop table dt_e4 dt_e4;
+FAILURE
+drop table dt_e4(id);
+FAILURE
+select * from dt_e4;
+ID
+drop table dt_e4;
+SUCCESS
+drop table dt_e4;
+FAILURE
+
+5. DROP THE SAME TABLE OVER AND OVER
+create table dt_e5(id int);
+SUCCESS
+drop table dt_e5;
+SUCCESS
+create table dt_e5(id int);
+SUCCESS
+drop table dt_e5;
+SUCCESS
+create table dt_e5(id int);
+SUCCESS
+insert into dt_e5 values(5);
+SUCCESS
+select * from dt_e5;
+5
+ID

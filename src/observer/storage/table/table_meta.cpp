@@ -126,7 +126,8 @@ const FieldMeta *TableMeta::field(const char *name) const
     return nullptr;
   }
   for (const FieldMeta &field : fields_) {
-    if (0 == strcmp(field.name(), name)) {
+    // MySQL 的列名不区分大小写
+    if (0 == strcasecmp(field.name(), name)) {
       return &field;
     }
   }
@@ -159,7 +160,7 @@ const IndexMeta *TableMeta::index(const char *name) const
 const IndexMeta *TableMeta::find_index_by_field(const char *field) const
 {
   for (const IndexMeta &index : indexes_) {
-    if (0 == strcmp(index.field(), field)) {
+    if (0 == strcasecmp(index.field(), field)) {
       return &index;
     }
   }

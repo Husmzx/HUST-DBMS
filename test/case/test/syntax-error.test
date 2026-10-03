@@ -1,0 +1,22 @@
+-- echo 1. syntax errors answer exactly FAILURE
+create table se_t(id int, name char(4));
+selec * from se_t;
+select * from;
+select from se_t;
+select * from se_t where;
+select * from se_t where id=1 and;
+insert into se_t values(;
+drop table;
+drop se_t;
+create table;
+
+-- echo 2. nothing after a complete statement is allowed
+drop table se_t se_t;
+insert into se_t values(1,'a') extra;
+insert into se_t values(2,'b') values(3,'c');
+select * from se_t;
+delete from se_t where id=1 extra;
+
+-- echo 3. the server keeps working after the errors
+insert into se_t values(4,'d');
+-- sort select * from se_t;

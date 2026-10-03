@@ -1,0 +1,40 @@
+1. SYNTAX ERRORS ANSWER EXACTLY FAILURE
+create table se_t(id int, name char(4));
+SUCCESS
+selec * from se_t;
+FAILURE
+select * from;
+FAILURE
+select from se_t;
+FAILURE
+select * from se_t where;
+FAILURE
+select * from se_t where id=1 and;
+FAILURE
+insert into se_t values(;
+FAILURE
+drop table;
+FAILURE
+drop se_t;
+FAILURE
+create table;
+FAILURE
+
+2. NOTHING AFTER A COMPLETE STATEMENT IS ALLOWED
+drop table se_t se_t;
+FAILURE
+insert into se_t values(1,'a') extra;
+FAILURE
+insert into se_t values(2,'b') values(3,'c');
+FAILURE
+select * from se_t;
+id | name
+delete from se_t where id=1 extra;
+FAILURE
+
+3. THE SERVER KEEPS WORKING AFTER THE ERRORS
+insert into se_t values(4,'d');
+SUCCESS
+select * from se_t;
+4 | d
+id | name

@@ -1,0 +1,54 @@
+1. NOT EQUAL ON AN INDEXED COLUMN
+create table ix(id int, v int);
+SUCCESS
+create index index_id on ix(id);
+SUCCESS
+insert into ix values(1,10);
+SUCCESS
+insert into ix values(2,20);
+SUCCESS
+insert into ix values(3,30);
+SUCCESS
+select * from ix where id<>2;
+1 | 10
+3 | 30
+ID | V
+select * from ix where id!=2;
+1 | 10
+3 | 30
+ID | V
+select * from ix where 2<>id;
+1 | 10
+3 | 30
+ID | V
+select * from ix where id=2;
+2 | 20
+ID | V
+select * from ix where id<>2 and v>10;
+3 | 30
+ID | V
+select * from ix where id<>5;
+1 | 10
+2 | 20
+3 | 30
+ID | V
+
+2. THE SAME QUERIES WITHOUT AN INDEX MUST GIVE THE SAME ROWS
+create table nx(id int, v int);
+SUCCESS
+insert into nx values(1,10);
+SUCCESS
+insert into nx values(2,20);
+SUCCESS
+insert into nx values(3,30);
+SUCCESS
+select * from nx where id<>2;
+1 | 10
+3 | 30
+ID | V
+select * from nx where id=2;
+2 | 20
+ID | V
+select * from nx where id<>2 and v>10;
+3 | 30
+ID | V

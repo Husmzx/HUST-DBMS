@@ -176,6 +176,53 @@ RC Db::create_table(const char *table_name, span<const AttrInfoSqlNode> attribut
   return RC::SUCCESS;
 }
 
+RC Db::drop_table(const char *input_table_name)
+{
+  // 调用者可能传入 table->name()，表析构之后这个指针就失效了，所以先拷贝一份
+  const string table_name_str(input_table_name);
+  const char  *table_name = table_name_str.c_str();
+
+  auto iter = opened_tables_.find(table_name);
+  if (iter == opened_tables_.end()) {
+    LOG_WARN("table to drop does not exist. db=%s, table=%s", name_.c_str(), table_name);
+    return RC::SCHEMA_TABLE_NOT_EXIST;
+  }
+
+  Table *table = iter->second;
+
+  // 表一旦析构，就拿不到索引元数据了，所以先把所有要删的文件路径记下来
+  const string     meta_file  = table_meta_file(path_.c_str(), table_name);
+  const TableMeta &table_meta = table->table_meta();
+  vector<string>   other_files;
+  other_files.push_back(table_data_file(path_.c_str(), table_name));
+  for (int i = 0; i < table_meta.index_num(); i++) {
+    other_files.push_back(table_index_file(path_.c_str(), table_name, table_meta.index(i)->name()));
+  }
+  other_files.push_back(table_lob_file(path_.c_str(), table_name));
+
+  // 析构表会关闭数据文件和所有索引文件对应的buffer pool，之后才能安全地删除文件
+  opened_tables_.erase(iter);
+  delete table;
+
+  // 元数据最先删：中途失败时不会留下"元数据在、数据没了"的半个表，重启后也不会再把它加载出来
+  RC rc = RC::SUCCESS;
+  auto remove_file = [&rc, this](const string &file) {
+    error_code ec;
+    filesystem::remove(file, ec);  // 文件不存在不算错误，比如没有大对象文件
+    if (ec) {
+      LOG_ERROR("failed to remove file. db=%s, file=%s, error=%s", name_.c_str(), file.c_str(), ec.message().c_str());
+      rc = RC::IOERR_ACCESS;
+    }
+  };
+  remove_file(meta_file);
+  for (const string &file : other_files) {
+    remove_file(file);
+  }
+
+  LOG_INFO("Drop table done. db=%s, table=%s, rc=%s", name_.c_str(), table_name, strrc(rc));
+  return rc;
+}
+
 Table *Db::find_table(const char *table_name) const
 {
   unordered_map<string, Table *>::const_iterator iter = opened_tables_.find(table_name);

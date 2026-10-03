@@ -1,0 +1,59 @@
+-- echo 1. drop a table with index, then recreate the same table and the same index
+create table dt_e1(id int, t_name char(4));
+create index index_id on dt_e1(id);
+insert into dt_e1 values(1,'OB');
+insert into dt_e1 values(2,'OC');
+-- sort select * from dt_e1 where id=1;
+drop table dt_e1;
+create table dt_e1(id int, t_name char(4));
+create index index_id on dt_e1(id);
+select * from dt_e1;
+select * from dt_e1 where id=1;
+insert into dt_e1 values(3,'OD');
+-- sort select * from dt_e1 where id=3;
+select * from dt_e1 where id=1;
+
+-- echo 2. dropping one table does not touch another table (and its index)
+create table dt_e2a(id int, t_name char(4));
+create table dt_e2b(id int, t_name char(4));
+create index index_id on dt_e2a(id);
+create index index_id on dt_e2b(id);
+insert into dt_e2a values(1,'A1');
+insert into dt_e2b values(2,'B2');
+drop table dt_e2a;
+select * from dt_e2a;
+-- sort select * from dt_e2b;
+-- sort select * from dt_e2b where id=2;
+insert into dt_e2b values(3,'B3');
+delete from dt_e2b where id=2;
+-- sort select * from dt_e2b;
+-- sort select * from dt_e2b where id=3;
+
+-- echo 3. recreate a dropped table with a different schema
+create table dt_e3(id int, t_name char(4), score float);
+insert into dt_e3 values(1,'OB',1.5);
+drop table dt_e3;
+create table dt_e3(x int);
+select * from dt_e3;
+insert into dt_e3 values(7);
+-- sort select * from dt_e3;
+select t_name from dt_e3;
+
+-- echo 4. syntax errors and invalid targets
+create table dt_e4(id int);
+drop table;
+drop dt_e4;
+drop table dt_e4 dt_e4;
+drop table dt_e4(id);
+select * from dt_e4;
+drop table dt_e4;
+drop table dt_e4;
+
+-- echo 5. drop the same table over and over
+create table dt_e5(id int);
+drop table dt_e5;
+create table dt_e5(id int);
+drop table dt_e5;
+create table dt_e5(id int);
+insert into dt_e5 values(5);
+-- sort select * from dt_e5;

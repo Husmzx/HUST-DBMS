@@ -71,6 +71,15 @@ public:
       const StorageFormat storage_format = StorageFormat::ROW_FORMAT);
 
   /**
+   * @brief 删除一个表，并回收它的全部资源
+   * @details 关闭表的数据文件和所有索引文件，再从磁盘删除表元数据、数据文件、索引文件和大对象文件。
+   * 表元数据最先删除：中途出错时，不会留下"元数据还在、数据已经没了"的半个表。
+   * @param table_name 表名
+   * @return 表不存在返回 SCHEMA_TABLE_NOT_EXIST
+   */
+  RC drop_table(const char *table_name);
+
+  /**
    * @brief 根据表名查找表
    */
   Table *find_table(const char *table_name) const;

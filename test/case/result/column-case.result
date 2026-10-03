@@ -1,0 +1,48 @@
+1. COLUMN NAMES ARE NOT CASE SENSITIVE
+create table cc(Id int, Name char(4));
+SUCCESS
+create index idx_id on cc(id);
+SUCCESS
+insert into cc values(1,'a');
+SUCCESS
+insert into cc values(2,'b');
+SUCCESS
+insert into cc values(3,'c');
+SUCCESS
+select ID, NAME from cc;
+1 | a
+2 | b
+3 | c
+ID | NAME
+select * from cc where NAME='b';
+2 | b
+ID | NAME
+select * from cc where iD=2;
+2 | b
+ID | NAME
+select * from cc where ID<>2;
+1 | a
+3 | c
+ID | NAME
+update cc set NAME='z' where ID=1;
+SUCCESS
+select * from cc;
+1 | z
+2 | b
+3 | c
+ID | NAME
+select cc.id from cc where cc.NAME='z';
+1
+ID
+create index idx_name on cc(NAME);
+SUCCESS
+delete from cc where nAmE='c';
+SUCCESS
+select * from cc;
+1 | z
+2 | b
+ID | NAME
+select * from cc where nothere=1;
+FAILURE
+select ID, nothere from cc;
+FAILURE

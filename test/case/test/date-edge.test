@@ -1,0 +1,81 @@
+-- echo 1. valid dates: leap years and both ends of the range
+create table dd(id int, d date);
+insert into dd values(1,'2024-2-29');
+insert into dd values(2,'2000-2-29');
+insert into dd values(3,'1972-02-29');
+insert into dd values(4,'1970-1-1');
+insert into dd values(5,'2038-1-19');
+insert into dd values(6,'2020-12-31');
+-- sort select * from dd;
+
+-- echo 2. invalid dates are rejected and leave no record behind
+insert into dd values(7,'2023-2-29');
+insert into dd values(8,'2100-2-29');
+insert into dd values(9,'1900-2-29');
+insert into dd values(10,'2020-4-31');
+insert into dd values(11,'2020-0-10');
+insert into dd values(12,'2020-13-1');
+insert into dd values(13,'2020-1-0');
+insert into dd values(14,'abc');
+insert into dd values(15,'2020-1');
+-- sort select * from dd;
+
+-- echo 3. the index and a full scan give the same answer for every operator
+create table di(id int, d date);
+create table dn(id int, d date);
+create index index_d on di(d);
+insert into di values(1,'2038-1-19');
+insert into di values(2,'1970-1-1');
+insert into di values(3,'2000-2-29');
+insert into di values(4,'2020-12-31');
+insert into di values(5,'2000-2-29');
+insert into di values(6,'1999-12-31');
+insert into di values(7,'2020-1-1');
+insert into dn values(1,'2038-1-19');
+insert into dn values(2,'1970-1-1');
+insert into dn values(3,'2000-2-29');
+insert into dn values(4,'2020-12-31');
+insert into dn values(5,'2000-2-29');
+insert into dn values(6,'1999-12-31');
+insert into dn values(7,'2020-1-1');
+-- sort select * from di where d='2000-2-29';
+-- sort select * from dn where d='2000-2-29';
+-- sort select * from di where d<'2000-2-29';
+-- sort select * from dn where d<'2000-2-29';
+-- sort select * from di where d<='2000-2-29';
+-- sort select * from dn where d<='2000-2-29';
+-- sort select * from di where d>'2000-2-29';
+-- sort select * from dn where d>'2000-2-29';
+-- sort select * from di where d>='2000-2-29';
+-- sort select * from dn where d>='2000-2-29';
+-- sort select * from di where d<>'2000-2-29';
+-- sort select * from dn where d<>'2000-2-29';
+-- sort select * from di where d>'1999-12-31' and d<'2020-12-31';
+-- sort select * from dn where d>'1999-12-31' and d<'2020-12-31';
+
+-- echo 4. two date columns compared with each other
+create table dc(id int, a date, b date);
+insert into dc values(1,'2020-1-1','2020-1-2');
+insert into dc values(2,'2020-3-1','2020-2-1');
+insert into dc values(3,'2021-1-1','2021-1-1');
+-- sort select * from dc where a<b;
+-- sort select * from dc where a=b;
+-- sort select * from dc where a>b;
+
+-- echo 5. update a date column, with and without index
+update di set d='2017-2-29' where id=1;
+update dn set d='2017-2-29' where id=1;
+-- sort select * from di where id=1;
+update di set d='1980-5-5' where id=1;
+update dn set d='1980-5-5' where id=1;
+-- sort select * from di where d<'1990-1-1';
+-- sort select * from dn where d<'1990-1-1';
+select * from di where d='2038-1-19';
+select * from dn where d='2038-1-19';
+
+-- echo 6. delete by date range, then look again
+delete from di where d>='2020-1-1';
+delete from dn where d>='2020-1-1';
+-- sort select * from di;
+-- sort select * from dn;
+-- sort select * from di where d>'1900-1-1';

@@ -1,0 +1,61 @@
+-- echo init
+create table u(id int, t_name char(4), col1 int, col2 int);
+create index index_id on u(id);
+insert into u values(1,'N1',1,1);
+insert into u values(2,'N2',2,2);
+insert into u values(3,'N3',3,3);
+
+-- echo 1. set a column to the value it already has
+update u set id=1 where id=1;
+-- sort select * from u;
+-- sort select * from u where id=1;
+
+-- echo 2. update several rows through the index column
+update u set id=10 where col1>=2;
+-- sort select * from u where id=10;
+select * from u where id=2;
+select * from u where id=3;
+-- sort select * from u;
+
+-- echo 3. delete and insert again after the index key changed
+update u set id=4 where id=1;
+delete from u where id=4;
+-- sort select * from u;
+insert into u values(4,'N4',4,4);
+-- sort select * from u where id=4;
+insert into u values(10,'N5',5,5);
+-- sort select * from u where id=10;
+
+-- echo 4. a failed update leaves every row untouched
+update u set col1='x' where col1>=0;
+update u set t_name='ABCDEF' where id=10;
+update u set id='x' where id=10;
+-- sort select * from u;
+
+-- echo 5. keyword case and spacing
+UPDATE u SET col2=7 WHERE id=4;
+Update u Set col2=8 Where id=4;
+update u set col2 = 9 where id = 4 and col1 = 4;
+-- sort select * from u where id=4;
+
+-- echo 6. float column and a dropped table
+create table uf(id int, price float);
+insert into uf values(1,1.5);
+update uf set price=2.25 where id=1;
+-- sort select * from uf;
+update uf set price='abc' where id=1;
+drop table uf;
+update uf set price=1.0 where id=1;
+
+-- echo 7. syntax errors
+update u set where id=1;
+update u set col1=1 where;
+update u col1=1;
+update u set col1=1 col2=2;
+select * from u where id=4;
+
+-- echo 8. insert again with a key that an update moved away
+update u set id=5 where id=4;
+insert into u values(4,'N8',8,8);
+-- sort select * from u where id=4;
+-- sort select * from u where id=5;

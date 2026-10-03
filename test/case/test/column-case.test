@@ -1,0 +1,18 @@
+-- echo 1. column names are not case sensitive
+create table cc(Id int, Name char(4));
+create index idx_id on cc(id);
+insert into cc values(1,'a');
+insert into cc values(2,'b');
+insert into cc values(3,'c');
+-- sort select ID, NAME from cc;
+-- sort select * from cc where NAME='b';
+-- sort select * from cc where iD=2;
+-- sort select * from cc where ID<>2;
+update cc set NAME='z' where ID=1;
+-- sort select * from cc;
+-- sort select cc.id from cc where cc.NAME='z';
+create index idx_name on cc(NAME);
+delete from cc where nAmE='c';
+-- sort select * from cc;
+select * from cc where nothere=1;
+select ID, nothere from cc;

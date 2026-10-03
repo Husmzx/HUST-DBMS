@@ -1,0 +1,21 @@
+-- echo 1. not equal on an indexed column
+create table ix(id int, v int);
+create index index_id on ix(id);
+insert into ix values(1,10);
+insert into ix values(2,20);
+insert into ix values(3,30);
+-- sort select * from ix where id<>2;
+-- sort select * from ix where id!=2;
+-- sort select * from ix where 2<>id;
+-- sort select * from ix where id=2;
+-- sort select * from ix where id<>2 and v>10;
+-- sort select * from ix where id<>5;
+
+-- echo 2. the same queries without an index must give the same rows
+create table nx(id int, v int);
+insert into nx values(1,10);
+insert into nx values(2,20);
+insert into nx values(3,30);
+-- sort select * from nx where id<>2;
+-- sort select * from nx where id=2;
+-- sort select * from nx where id<>2 and v>10;

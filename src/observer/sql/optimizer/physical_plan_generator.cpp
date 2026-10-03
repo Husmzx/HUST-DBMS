@@ -137,8 +137,9 @@ RC PhysicalPlanGenerator::create_plan(TableGetLogicalOperator &table_get_oper, u
   for (auto &expr : predicates) {
     if (expr->type() == ExprType::COMPARISON) {
       auto comparison_expr = static_cast<ComparisonExpr *>(expr.get());
-      // 简单处理，就找等值查询
-      if (comparison_expr->comp() != EQUAL_TO && comparison_expr->comp() != NOT_EQUAL) {
+      // 简单处理，就找等值查询。不等于(<>)不能用等值的索引查找：它会只取出等于该值的行，
+      // 而这些行恰好都被 <> 的谓词过滤掉，结果就是空
+      if (comparison_expr->comp() != EQUAL_TO) {
         continue;
       }
 

@@ -79,6 +79,15 @@ public:
   RC make_record(int value_num, const Value *values, Record &record);
 
   /**
+   * @brief 基于旧记录生成一条新记录，只替换其中一个字段的值
+   * @param old_record 旧记录
+   * @param field      被替换的字段
+   * @param value      新值，类型必须已经和字段类型一致
+   * @param new_record 生成的新记录，数据由它自己持有。没有RID，插入后才会有
+   */
+  RC make_updated_record(const Record &old_record, const FieldMeta *field, const Value &value, Record &new_record);
+
+  /**
    * @brief 在当前的表中插入一条记录
    * @details 在表文件和索引中插入关联数据。这里只管在表中插入数据，不关心事务相关操作。
    * @param record[in/out] 传入的数据包含具体的数据，插入成功会通过此字段返回RID

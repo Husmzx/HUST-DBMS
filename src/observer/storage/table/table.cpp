@@ -251,6 +251,30 @@ RC Table::make_record(int value_num, const Value *values, Record &record)
   return RC::SUCCESS;
 }
 
+RC Table::make_updated_record(const Record &old_record, const FieldMeta *field, const Value &value, Record &new_record)
+{
+  const int record_size = table_meta_.record_size();
+  if (old_record.len() != record_size || field == nullptr) {
+    LOG_WARN("invalid argument to make updated record. table=%s, record len=%d, record size=%d",
+        table_meta_.name(), old_record.len(), record_size);
+    return RC::INVALID_ARGUMENT;
+  }
+
+  char *record_data = (char *)malloc(record_size);
+  memcpy(record_data, old_record.data(), record_size);
+  // 先清空字段原有的内容，否则新字符串比旧字符串短时，字符串结束符后面会残留旧数据
+  memset(record_data + field->offset(), 0, field->len());
+
+  RC rc = set_value_to_record(record_data, value, field);
+  if (OB_FAIL(rc)) {
+    free(record_data);
+    return rc;
+  }
+
+  new_record.set_data_owner(record_data, record_size);
+  return RC::SUCCESS;
+}
+
 RC Table::set_value_to_record(char *record_data, const Value &value, const FieldMeta *field)
 {
   size_t       copy_len = field->len();

@@ -146,6 +146,7 @@ struct AttrInfoSqlNode
   AttrType type;    ///< Type of attribute
   string   name;    ///< Attribute name
   size_t   length;  ///< Length of attribute
+  bool     nullable = false;  ///< 是否允许为 NULL。与 MySQL 不同，默认不允许（00-通用.md V5）
 };
 
 /**

@@ -82,11 +82,19 @@ RC BplusTreeIndex::close()
 
 RC BplusTreeIndex::insert_entry(const char *record, const RID *rid)
 {
+  // NULL 不进索引：NULL 与任何值比较都是 FALSE，索引只用来找等值；is [not] null 走谓词过滤。
+  // 这样可空列上的唯一索引也允许有多个 NULL，与 MySQL 一致
+  if (field_meta_.is_null_in(record)) {
+    return RC::SUCCESS;
+  }
   return index_handler_.insert_entry(record + field_meta_.offset(), rid);
 }
 
 RC BplusTreeIndex::delete_entry(const char *record, const RID *rid)
 {
+  if (field_meta_.is_null_in(record)) {
+    return RC::SUCCESS;  // NULL 没有进过索引，见 insert_entry
+  }
   return index_handler_.delete_entry(record + field_meta_.offset(), rid);
 }
 

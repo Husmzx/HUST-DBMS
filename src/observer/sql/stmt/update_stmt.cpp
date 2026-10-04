@@ -55,7 +55,11 @@ RC UpdateStmt::create(Db *db, const UpdateSqlNode &update, Stmt *&stmt)
 
   // 新值要能变成字段的类型。在这里失败，就不会改动任何一行
   Value value = update.value;
-  if (value.attr_type() != field->type()) {
+  if (value.is_null() && !field->nullable()) {
+    LOG_WARN("null value for a not null field. table=%s, field=%s", table_name, field->name());
+    return RC::INVALID_ARGUMENT;
+  }
+  if (!value.is_null() && value.attr_type() != field->type()) {
     Value real_value;
     RC    rc = Value::cast_to(value, field->type(), real_value);
     if (OB_FAIL(rc)) {

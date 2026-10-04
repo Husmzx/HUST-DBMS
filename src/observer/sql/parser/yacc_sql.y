@@ -571,6 +571,12 @@ expression:
       $$ = create_arithmetic_expression(ArithmeticExpr::Type::DIV, $1, $3, sql_string, &@$);
     }
     | LBRACE expression RBRACE {
+      if ($2->type() == ExprType::STAR) {
+        // MySQL 不接受 (*)；不拦住的话 select (*), id 会被当成 select *, id
+        delete $2;  // YYERROR 不会销毁出错规则的右侧符号，这里自己释放
+        yyerror(&@$, sql_string, sql_result, scanner, "'*' cannot be put in parentheses");
+        YYERROR;
+      }
       $$ = $2;
       $$->set_name(token_name(sql_string, &@$));
     }

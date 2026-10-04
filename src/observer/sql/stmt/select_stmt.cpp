@@ -61,6 +61,15 @@ RC SelectStmt::create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt)
     table_map.insert({table_name, table});
   }
 
+  // 未限定的 * 只能是选择列表的第一项：MySQL 对 `select id, *`、`select *, *` 报语法错误。
+  // t.* 不受此限，它在语法树里是字段名为 * 的 UnboundFieldExpr，不是 StarExpr。
+  for (size_t i = 1; i < select_sql.expressions.size(); i++) {
+    if (select_sql.expressions[i]->type() == ExprType::STAR) {
+      LOG_INFO("a bare '*' is only allowed as the first select item");
+      return RC::INVALID_ARGUMENT;
+    }
+  }
+
   // collect query fields in `select` statement
   vector<unique_ptr<Expression>> bound_expressions;
   ExpressionBinder expression_binder(binder_context);

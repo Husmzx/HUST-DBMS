@@ -37,6 +37,7 @@ enum class OpType
   LOGICALUPDATE,
   LOGICALLIMIT,
   LOGICALANALYZE,
+  LOGICALORDERBY,
   LOGICALEXPLAIN,
   // Separation of logical and physical operators
   LOGICALPHYSICALDELIMITER,

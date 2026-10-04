@@ -97,6 +97,38 @@ RC SelectStmt::create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt)
     }
   }
 
+  // order by 的键：绑定成字段表达式（表名限定符、不带表名的列、未知列的规则与 select 列表一致）
+  vector<unique_ptr<Expression>> order_by_expressions;
+  vector<bool>                   order_ascending;
+  for (const OrderByItem &item : select_sql.order_by) {
+    unique_ptr<Expression>         key(new UnboundFieldExpr(item.attr.relation_name, item.attr.attribute_name));
+    vector<unique_ptr<Expression>> bound;
+    RC rc = expression_binder.bind_expression(key, bound);
+    if (OB_FAIL(rc)) {
+      LOG_INFO("bind order by key failed. rc=%s", strrc(rc));
+      return rc;
+    }
+    if (bound.size() != 1 || bound[0]->type() != ExprType::FIELD) {
+      return RC::INVALID_ARGUMENT;
+    }
+    order_by_expressions.emplace_back(std::move(bound[0]));
+    order_ascending.push_back(item.ascending);
+  }
+  if (!order_by_expressions.empty()) {
+    bool has_aggregate = false;
+    for (const unique_ptr<Expression> &expression : bound_expressions) {
+      has_aggregate = has_aggregate || expression->type() == ExprType::AGGREGATION;
+    }
+    if (!group_by_expressions.empty()) {
+      return RC::UNSUPPORTED;  // 分组之后的排序归 group-by 题
+    }
+    if (has_aggregate) {
+      // 没有 group by 的聚合只有一行结果，排序没有意义，MySQL 也照常返回这一行（键上面已经校验过存在）
+      order_by_expressions.clear();
+      order_ascending.clear();
+    }
+  }
+
   Table *default_table = nullptr;
   if (tables.size() == 1) {
     default_table = tables[0];
@@ -122,6 +154,8 @@ RC SelectStmt::create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt)
   select_stmt->query_expressions_.swap(bound_expressions);
   select_stmt->filter_stmt_ = filter_stmt;
   select_stmt->group_by_.swap(group_by_expressions);
+  select_stmt->order_by_.swap(order_by_expressions);
+  select_stmt->order_ascending_.swap(order_ascending);
   stmt                      = select_stmt;
   return RC::SUCCESS;
 }

@@ -85,7 +85,22 @@ public:
 
   static RC cast_to(const Value &value, AttrType to_type, Value &result)
   {
+    if (value.is_null_) {
+      // NULL 转成任何类型还是 NULL
+      result.reset();
+      result.attr_type_ = to_type;
+      result.is_null_   = true;
+      return RC::SUCCESS;
+    }
     return DataType::type_instance(value.attr_type())->cast_to(value, to_type, result);
+  }
+
+  /// NULL 值。字面量 NULL 没有类型（UNDEFINED）；字段里读出来的 NULL 保留字段的类型，所以先 set_type 再 set_null
+  static Value null_value()
+  {
+    Value value;
+    value.is_null_ = true;
+    return value;
   }
 
   void set_type(AttrType type) { this->attr_type_ = type; }
@@ -102,6 +117,9 @@ public:
 
   int      length() const { return length_; }
   AttrType attr_type() const { return attr_type_; }
+
+  bool is_null() const { return is_null_; }
+  void set_null() { is_null_ = true; }  ///< 保留当前的类型，只是把值标成 NULL
 
 public:
   /**
@@ -137,4 +155,7 @@ private:
 
   /// 是否申请并占有内存, 目前对于 CHARS 类型 own_data_ 为true, 其余类型 own_data_ 为false
   bool own_data_ = false;
+
+  /// 是否是 NULL。NULL 与任何值比较的结果都是 FALSE（见 00-通用.md V4），聚合跳过 NULL，输出为 "NULL"
+  bool is_null_ = false;
 };

@@ -51,6 +51,8 @@ enum CompOp
   LESS_THAN,    ///< "<"
   GREAT_EQUAL,  ///< ">="
   GREAT_THAN,   ///< ">"
+  IS_NULL,      ///< "is null"，只看左边；右边是个占位的 NULL
+  IS_NOT_NULL,  ///< "is not null"
   NO_OP
 };
 

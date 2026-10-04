@@ -141,9 +141,23 @@ ComparisonExpr::~ComparisonExpr() {}
 
 RC ComparisonExpr::compare_value(const Value &left, const Value &right, bool &result) const
 {
-  RC  rc         = RC::SUCCESS;
+  RC rc  = RC::SUCCESS;
+  result = false;
+
+  // is [not] null 只看左边；其它比较只要有一边是 NULL，结果就是 FALSE（含 NULL=NULL、NULL<>NULL，见 00-通用.md V4）
+  if (comp_ == IS_NULL) {
+    result = left.is_null();
+    return rc;
+  }
+  if (comp_ == IS_NOT_NULL) {
+    result = !left.is_null();
+    return rc;
+  }
+  if (left.is_null() || right.is_null()) {
+    return rc;
+  }
+
   int cmp_result = left.compare(right);
-  result         = false;
   switch (comp_) {
     case EQUAL_TO: {
       result = (0 == cmp_result);

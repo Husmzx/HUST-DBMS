@@ -87,7 +87,29 @@ RC BplusTreeIndex::insert_entry(const char *record, const RID *rid)
   if (field_meta_.is_null_in(record)) {
     return RC::SUCCESS;
   }
-  return index_handler_.insert_entry(record + field_meta_.offset(), rid);
+
+  const char *key = record + field_meta_.offset();
+  if (index_meta_.unique()) {
+    // 唯一索引：已经有同样的键就拒绝。调用方（HeapTableEngine::insert_record）会撤销这一行已经写入的记录和其它索引项
+    // get_entry 对 char 键的约定是"C 字符串，key_len 是字符串长度"（BplusTreeScanner::fix_user_key 里有断言），
+    // 而记录里的 char 字段是定长字节、可能写满而没有结束符，不能直接把记录指针传进去：复制一份再按字符串长度查
+    const string key_copy(key, field_meta_.len());
+    int          key_len = field_meta_.len();
+    if (field_meta_.type() == AttrType::CHARS) {
+      key_len = static_cast<int>(strlen(key_copy.c_str()));
+    }
+
+    list<RID> rids;
+    RC        rc = index_handler_.get_entry(key_copy.c_str(), key_len, rids);
+    if (OB_FAIL(rc)) {
+      return rc;
+    }
+    if (!rids.empty()) {
+      LOG_TRACE("duplicate key in unique index %s", index_meta_.name());
+      return RC::RECORD_DUPLICATE_KEY;
+    }
+  }
+  return index_handler_.insert_entry(key, rid);
 }
 
 RC BplusTreeIndex::delete_entry(const char *record, const RID *rid)

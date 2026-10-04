@@ -8,6 +8,7 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+#include <filesystem>
 #include "storage/table/heap_table_engine.h"
 #include "storage/record/heap_record_scanner.h"
 #include "common/log/log.h"
@@ -122,7 +123,7 @@ RC HeapTableEngine::get_chunk_scanner(ChunkFileScanner &scanner, Trx *trx, ReadW
   return rc;
 }
 
-RC HeapTableEngine::create_index(Trx *trx, const FieldMeta *field_meta, const char *index_name)
+RC HeapTableEngine::create_index(Trx *trx, const FieldMeta *field_meta, const char *index_name, bool unique)
 {
   if (common::is_blank(index_name) || nullptr == field_meta) {
     LOG_INFO("Invalid input arguments, table name is %s, index_name is blank or attribute_name is blank", table_meta_->name());
@@ -131,7 +132,7 @@ RC HeapTableEngine::create_index(Trx *trx, const FieldMeta *field_meta, const ch
 
   IndexMeta new_index_meta;
 
-  RC rc = new_index_meta.init(index_name, *field_meta);
+  RC rc = new_index_meta.init(index_name, *field_meta, unique);
   if (rc != RC::SUCCESS) {
     LOG_INFO("Failed to init IndexMeta in table:%s, index_name:%s, field_name:%s", 
              table_meta_->name(), index_name, field_meta->name());
@@ -149,12 +150,24 @@ RC HeapTableEngine::create_index(Trx *trx, const FieldMeta *field_meta, const ch
     return rc;
   }
 
+  // 后面任何一步失败，都要把刚建好的索引文件关掉并删除，不能留下半个索引：否则同名索引再也建不出来，
+  // 唯一索引遇到已有的重复值时就会走到这里
+  auto abandon_index = [&]() {
+    delete index;  // 析构时关闭索引文件的 buffer pool
+    error_code ec;
+    filesystem::remove(index_file, ec);
+    if (ec) {
+      LOG_ERROR("failed to remove index file. file=%s, error=%s", index_file.c_str(), ec.message().c_str());
+    }
+  };
+
   // 遍历当前的所有数据，插入这个索引
   RecordScanner *scanner = nullptr;
   rc = get_record_scanner(scanner, trx, ReadWriteMode::READ_ONLY);
   if (rc != RC::SUCCESS) {
     LOG_WARN("failed to create scanner while creating index. table=%s, index=%s, rc=%s", 
              table_meta_->name(), index_name, strrc(rc));
+    abandon_index();
     return rc;
   }
 
@@ -164,18 +177,22 @@ RC HeapTableEngine::create_index(Trx *trx, const FieldMeta *field_meta, const ch
     if (rc != RC::SUCCESS) {
       LOG_WARN("failed to insert record into index while creating index. table=%s, index=%s, rc=%s",
                table_meta_->name(), index_name, strrc(rc));
+      scanner->close_scan();
+      delete scanner;
+      abandon_index();
       return rc;
     }
   }
+  scanner->close_scan();
+  delete scanner;
   if (RC::RECORD_EOF == rc) {
     rc = RC::SUCCESS;
   } else {
     LOG_WARN("failed to insert record into index while creating index. table=%s, index=%s, rc=%s",
              table_meta_->name(), index_name, strrc(rc));
+    abandon_index();
     return rc;
   }
-  scanner->close_scan();
-  delete scanner;
   LOG_INFO("inserted all records into new index. table=%s, index=%s", table_meta_->name(), index_name);
 
   indexes_.push_back(index);
@@ -185,6 +202,8 @@ RC HeapTableEngine::create_index(Trx *trx, const FieldMeta *field_meta, const ch
   rc = new_table_meta.add_index(new_index_meta);
   if (rc != RC::SUCCESS) {
     LOG_ERROR("Failed to add index (%s) on table (%s). error=%d:%s", index_name, table_meta_->name(), rc, strrc(rc));
+    indexes_.pop_back();
+    abandon_index();
     return rc;
   }
 
@@ -196,10 +215,14 @@ RC HeapTableEngine::create_index(Trx *trx, const FieldMeta *field_meta, const ch
   fs.open(tmp_file, ios_base::out | ios_base::binary | ios_base::trunc);
   if (!fs.is_open()) {
     LOG_ERROR("Failed to open file for write. file name=%s, errmsg=%s", tmp_file.c_str(), strerror(errno));
-    return RC::IOERR_OPEN;  // 创建索引中途出错，要做还原操作
+    indexes_.pop_back();
+    abandon_index();
+    return RC::IOERR_OPEN;
   }
   if (new_table_meta.serialize(fs) < 0) {
     LOG_ERROR("Failed to dump new table meta to file: %s. sys err=%d:%s", tmp_file.c_str(), errno, strerror(errno));
+    indexes_.pop_back();
+    abandon_index();
     return RC::IOERR_WRITE;
   }
   fs.close();
@@ -212,6 +235,8 @@ RC HeapTableEngine::create_index(Trx *trx, const FieldMeta *field_meta, const ch
     LOG_ERROR("Failed to rename tmp meta file (%s) to normal meta file (%s) while creating index (%s) on table (%s). "
               "system error=%d:%s",
               tmp_file.c_str(), meta_file.c_str(), index_name, table_meta_->name(), errno, strerror(errno));
+    indexes_.pop_back();
+    abandon_index();
     return RC::IOERR_WRITE;
   }
 
@@ -235,16 +260,21 @@ RC HeapTableEngine::insert_entry_of_indexes(const char *record, const RID &rid)
 
 RC HeapTableEngine::delete_entry_of_indexes(const char *record, const RID &rid, bool error_on_not_exists)
 {
-  RC rc = RC::SUCCESS;
+  // 要把这一行的条目从每个索引里都删掉。某个索引里没有这个条目（NULL 不进索引、或者这个索引正是插入失败的那个）
+  // 在 error_on_not_exists 为 false 时不算错误，要继续删后面的索引，否则后面的索引会留下这一行的条目
+  RC result = RC::SUCCESS;
   for (Index *index : indexes_) {
-    rc = index->delete_entry(record, &rid);
-    if (rc != RC::SUCCESS) {
-      if (rc != RC::RECORD_INVALID_KEY || !error_on_not_exists) {
-        break;
-      }
+    RC rc = index->delete_entry(record, &rid);
+    if (rc == RC::SUCCESS) {
+      continue;
     }
+    if ((rc == RC::RECORD_NOT_EXIST || rc == RC::RECORD_INVALID_KEY) && !error_on_not_exists) {
+      continue;
+    }
+    result = rc;
+    break;
   }
-  return rc;
+  return result;
 }
 
 RC HeapTableEngine::sync()

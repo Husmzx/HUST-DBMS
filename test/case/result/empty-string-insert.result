@@ -320,25 +320,25 @@ UPDATE TN SET S='' WHERE ID=2;
 SUCCESS
 SELECT * FROM TI WHERE S='';
 1 | 
-2 |
-3 | 
+2 | 
+3 |
 ID | S
 SELECT * FROM TN WHERE S='';
 1 | 
-2 |
-3 | 
+2 | 
+3 |
 ID | S
 UPDATE TI SET S='AB' WHERE ID=1;
 SUCCESS
 UPDATE TN SET S='AB' WHERE ID=1;
 SUCCESS
 SELECT * FROM TI WHERE S='';
-2 |
-3 | 
+2 | 
+3 |
 ID | S
 SELECT * FROM TN WHERE S='';
-2 |
-3 | 
+2 | 
+3 |
 ID | S
 SELECT * FROM TI WHERE S='AB';
 1 | AB

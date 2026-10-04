@@ -1,0 +1,268 @@
+-- echo 1. must-pass list (the shape of the official primary-unique case)
+create table u(id int not null, a int not null, b int not null);
+insert into u values(1,1,1);
+create unique index index_id on u(id);
+insert into u values(2,1,1);
+create unique index index_id on u(id);
+insert into u values(3,2,1);
+insert into u values(1,2,1);
+-- sort select * from u;
+select count(*) from u;
+
+-- echo 2. a duplicate key fails the statement and leaves nothing behind; other columns may repeat
+insert into u values(4,1,1);
+insert into u values(2,9,9);
+insert into u values(3,9,9);
+insert into u values(4,2,2);
+-- sort select * from u;
+select * from u where id=2;
+select * from u where id=4;
+select count(*) from u;
+
+-- echo 3. several rows in one insert: all or nothing, wherever the clash is
+insert into u values(10,0,0),(11,0,0),(12,0,0);
+insert into u values(13,0,0),(10,0,0);
+insert into u values(10,1,1),(14,0,0);
+insert into u values(15,0,0),(15,1,1);
+insert into u values(16,0,0),(17,0,0),(16,2,2);
+insert into u values(18,0,0),(19,0,0),(1,0,0);
+insert into u values(20,0,0),(21,0,0),(20,0,0),(22,0,0);
+-- sort select * from u;
+select count(*) from u;
+select * from u where id=13;
+select * from u where id=15;
+select * from u where id=16;
+select * from u where id=18;
+select * from u where id=20;
+select * from u where id=22;
+insert into u values(13,0,0),(15,0,0),(16,0,0),(18,0,0),(20,0,0);
+select count(*) from u;
+select * from u where id=15;
+
+-- echo 4. updating a column other than the key must work: the row keeps its own key
+update u set a=100 where id=1;
+update u set b=200 where id=2;
+update u set a=7 where id=3;
+update u set b=7 where id=3;
+-- sort select * from u where id<=4;
+update u set a=0 where id=1;
+update u set a=0;
+-- sort select * from u where id<=4;
+select count(*) from u where a=0;
+
+-- echo 5. updating the key to a value that is taken fails and changes nothing; to a free value works
+update u set id=2 where id=1;
+update u set id=1 where id=2;
+update u set id=3 where id=4;
+-- sort select * from u where id<=4;
+select * from u where id=1;
+select * from u where id=2;
+update u set id=1000 where id=1;
+-- sort select * from u where id=1000;
+select * from u where id=1;
+insert into u values(1,5,5);
+insert into u values(1000,5,5);
+-- sort select * from u where id=1;
+-- sort select * from u where id=1000;
+update u set id=1 where id=1;
+
+-- echo 6. one update that gives several rows the same key fails as a whole: no row is changed
+create table w(id int not null, v int not null);
+create unique index w_id on w(id);
+insert into w values(1,1),(2,2),(3,3);
+update w set id=5;
+-- sort select * from w;
+update w set id=5 where id<=2;
+-- sort select * from w;
+update w set id=5 where id=3;
+-- sort select * from w;
+update w set id=1 where id=5;
+-- sort select * from w;
+update w set v=0;
+-- sort select * from w;
+select * from w where id=5;
+select * from w where id=3;
+
+-- echo 7. a deleted key can be inserted again; so can the old key after an update moved away from it
+delete from u where id=1000;
+insert into u values(1000,8,8);
+-- sort select * from u where id=1000;
+update w set id=50 where id=2;
+insert into w values(2,22);
+insert into w values(50,22);
+-- sort select * from w;
+delete from w;
+insert into w values(1,1),(1,2);
+insert into w values(1,1);
+insert into w values(1,1);
+-- sort select * from w;
+
+-- echo 8. creating a unique index on a column that already has duplicates fails and leaves no index behind
+create table d(id int not null, v int not null);
+insert into d values(1,1),(2,1),(3,2),(4,2),(5,3);
+create unique index d_v on d(v);
+insert into d values(6,1);
+insert into d values(7,4);
+select count(*) from d;
+create unique index d_id on d(id);
+insert into d values(1,9);
+delete from d where id>5;
+delete from d where v=1 and id=2;
+delete from d where v=2 and id=4;
+-- sort select * from d;
+create unique index d_v on d(v);
+insert into d values(8,1);
+insert into d values(8,2);
+insert into d values(8,3);
+insert into d values(8,5);
+-- sort select * from d;
+
+-- echo 9. the index answers like a scan: equal, ranges, not equal, with a plain table beside it
+create table iu(id int not null, v int not null);
+create unique index iu_id on iu(id);
+create table ip(id int not null, v int not null);
+insert into iu values(5,50),(1,10),(3,30),(9,90),(7,70);
+insert into ip values(5,50),(1,10),(3,30),(9,90),(7,70);
+-- sort select * from iu where id=3;
+-- sort select * from ip where id=3;
+-- sort select * from iu where id>3;
+-- sort select * from ip where id>3;
+-- sort select * from iu where id<=5;
+-- sort select * from ip where id<=5;
+-- sort select * from iu where id<>5;
+-- sort select * from ip where id<>5;
+-- sort select * from iu where id=4;
+-- sort select * from ip where id=4;
+-- sort select * from iu where id>=1 and id<=9 and v>30;
+-- sort select * from ip where id>=1 and id<=9 and v>30;
+select max(id), min(id), count(id) from iu;
+select max(id), min(id), count(id) from ip;
+
+-- echo 10. other column types: char (an empty string is a value), float, date, negative numbers, zero
+create table ty(c char(4) not null, f float not null, dt date not null, n int not null);
+create unique index ty_c on ty(c);
+create unique index ty_f on ty(f);
+create unique index ty_d on ty(dt);
+create unique index ty_n on ty(n);
+insert into ty values('a',1.5,'2020-01-01',-1);
+insert into ty values('b',2.5,'2020-01-02',0);
+insert into ty values('c',3.5,'2020-01-03',1);
+insert into ty values('a',4.5,'2020-01-04',2);
+insert into ty values('d',1.5,'2020-01-04',2);
+insert into ty values('d',4.5,'2020-1-1',2);
+insert into ty values('d',4.5,'2020-01-04',-1);
+insert into ty values('d',4.5,'2020-01-04',0);
+insert into ty values('',4.5,'2020-01-04',2);
+insert into ty values('',5.5,'2020-01-05',3);
+insert into ty values('abcd',5.5,'2020-01-05',3);
+insert into ty values('abcd',6.5,'2020-01-06',4);
+insert into ty values('abce',6.5,'2020-01-06',4),('abce',7.5,'2020-01-07',5);
+-- sort select * from ty;
+update ty set c='a' where n=0;
+update ty set c='' where n=0;
+update ty set f=1.5 where n=0;
+update ty set dt='2020-01-01' where n=0;
+update ty set n=-1 where n=0;
+update ty set c='z' where n=0;
+update ty set f=9.5 where n=0;
+update ty set dt='2030-01-01' where n=0;
+update ty set n=77 where n=0;
+-- sort select * from ty;
+-- sort select * from ty where c='';
+-- sort select * from ty where c='z';
+-- sort select * from ty where dt='2020-01-01';
+-- sort select * from ty where f=9.5;
+-- sort select * from ty where n=77;
+-- sort select * from ty where n=0;
+
+-- echo 11. NULL is not a value to clash on: a nullable unique column takes any number of NULLs
+create table nu(id int not null, v int null);
+create unique index nu_v on nu(v);
+insert into nu values(1,null);
+insert into nu values(2,null);
+insert into nu values(3,5);
+insert into nu values(4,5);
+insert into nu values(5,null),(6,null),(7,6);
+insert into nu values(8,6);
+insert into nu values(8,null),(9,6);
+-- sort select * from nu;
+-- sort select * from nu where v is null;
+select * from nu where v=5;
+update nu set v=null where id=3;
+insert into nu values(10,5);
+update nu set v=5 where id=10;
+update nu set v=5 where id=1;
+update nu set v=null where id=10;
+update nu set v=5 where id=1;
+-- sort select * from nu;
+select * from nu where v=5;
+select count(v), count(*) from nu;
+
+-- echo 12. two unique indexes, or a unique and an ordinary one, on one table: a clash in one leaves no entry in the others
+create table mi(id int not null, a int not null, b int not null);
+create unique index mi_id on mi(id);
+create index mi_a on mi(a);
+create unique index mi_b on mi(b);
+insert into mi values(1,1,1),(2,1,2),(3,2,3);
+insert into mi values(4,1,4);
+insert into mi values(1,9,9);
+insert into mi values(5,9,1);
+insert into mi values(6,9,6),(7,9,6);
+insert into mi values(8,1,8),(2,9,9);
+-- sort select * from mi;
+-- sort select * from mi where a=1;
+-- sort select * from mi where a=9;
+select * from mi where id=5;
+select * from mi where b=1;
+select * from mi where b=9;
+select count(*) from mi;
+update mi set b=3 where id=1;
+update mi set id=3 where id=1;
+update mi set a=9 where id=1;
+-- sort select * from mi where a=9;
+-- sort select * from mi where a=1;
+-- sort select * from mi;
+
+-- echo 13. drop the table and make it again: the old data and the old unique index are gone
+create table dr(id int not null, v int not null);
+create unique index dr_id on dr(id);
+insert into dr values(1,1),(2,2);
+insert into dr values(1,3);
+drop table dr;
+select * from dr;
+create table dr(id int not null, v int not null);
+insert into dr values(1,1),(1,2);
+create unique index dr_id on dr(id);
+delete from dr where v=2;
+create unique index dr_id on dr(id);
+insert into dr values(1,5);
+insert into dr values(2,5);
+-- sort select * from dr;
+
+-- echo 14. errors: unknown column or table, a repeated name, bad syntax; the server carries on
+create unique index e1 on u(nope);
+create unique index e2 on nothere(id);
+create unique index index_id on u(a);
+create unique index on u(a);
+create unique index e3 u(a);
+create unique e4 on u(a);
+create unique index e5 on u();
+create unique index e7 on u(id);
+create index e8 on u(a);
+create unique unique index e9 on u(a);
+insert into u values(900,1,1);
+insert into u values(900,1,1);
+select count(*) from u where id=900;
+
+-- echo 15. keywords in any case
+CREATE TABLE cs(id INT NOT NULL, v INT NOT NULL);
+CREATE UNIQUE INDEX cs_id ON cs(id);
+Create Unique Index cs_v On cs(v);
+INSERT INTO cs VALUES(1,1);
+INSERT INTO cs VALUES(1,2);
+INSERT INTO cs VALUES(2,1);
+INSERT INTO cs VALUES(2,2);
+-- sort SELECT * FROM cs;
+
+-- echo 16. still alive
+select count(*) from u;

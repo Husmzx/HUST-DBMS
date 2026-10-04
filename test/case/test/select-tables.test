@@ -1,0 +1,285 @@
+-- echo 1. must-pass list: cartesian product, every column carries its table name
+create table t1(id int, age int);
+create table t2(id int, name char(4));
+insert into t1 values(1,10);
+insert into t1 values(2,20);
+insert into t2 values(1,'a');
+insert into t2 values(3,'c');
+-- sort select * from t1,t2;
+-- sort select t1.id, t2.id from t1,t2 where t1.id=t2.id;
+-- sort select t1.*, t2.name from t1,t2 where t1.id=t2.id and t1.age>5;
+-- sort select t1.id from t1,t2;
+
+-- echo 2. the header rule: no table name for one table (even when written t1.id), a table name for several
+select t1.id from t1;
+select t1.id, t1.age from t1;
+select t1.* from t1;
+select *, t1.* from t1;
+select t1.*, id from t1;
+select id, t1.* from t1;
+select t1.*, age from t1;
+select * from t1 where t1.id=1;
+-- sort select * from t2,t1;
+-- sort select t2.name, t1.age from t1,t2;
+-- sort select t2.id, t1.id from t1,t2 where t1.id=t2.id;
+
+-- echo 3. star mixed with columns: a table star expands in table order, the rest follows the order written
+-- sort select t1.* from t1,t2;
+-- sort select t2.* from t1,t2;
+-- sort select t1.*, t2.id from t1,t2;
+-- sort select t2.id, t1.* from t1,t2;
+-- sort select t1.*, t2.* from t1,t2;
+-- sort select t2.*, t1.* from t1,t2;
+-- sort select *, t1.* from t1,t2;
+-- sort select t1.id, t1.* from t1,t2;
+-- sort select t1.*, t1.* from t1,t2;
+-- sort select t2.name, t2.*, t1.age from t1,t2;
+
+-- echo 4. conditions: join conditions, one-table conditions, constants
+-- sort select * from t1,t2 where t1.id<t2.id;
+-- sort select * from t1,t2 where t1.id<>t2.id;
+-- sort select * from t1,t2 where t1.id>=t2.id;
+-- sort select * from t1,t2 where t1.id=1;
+-- sort select * from t1,t2 where t2.name='c';
+-- sort select * from t1,t2 where t1.age>5 and t2.id>0;
+-- sort select * from t1,t2 where t1.id=t2.id and t2.name='a';
+-- sort select * from t1,t2 where t1.id=t2.id and t1.age>100;
+-- sort select * from t1,t2 where 1=1;
+-- sort select * from t1,t2 where 1=1 and t1.id=t2.id;
+-- sort select t1.age, t2.name from t1,t2 where t1.id=1 and t2.id=3;
+
+-- echo 5. a constant false condition still prints the qualified header
+select * from t1,t2 where 1=0;
+select t1.id, t2.id from t1,t2 where 1=0;
+select t1.id, t2.id from t1,t2 where 1=0 and t1.id=t2.id;
+select t1.id, t2.id from t1,t2 where t1.id=t2.id and 1=0;
+select t1.id, t2.id from t1,t2 where 1=2;
+select t1.*, t2.id from t1,t2 where 1=0;
+select count(*) from t1,t2 where 1=0;
+select t1.id from t1 where 1=0;
+
+-- echo 6. an empty table makes the product empty but the header stays
+create table e(id int);
+select * from t1,e;
+select * from e,t1;
+select t1.id, e.id from t1,e;
+select t1.* from t1,e;
+select count(*) from t1,e;
+select * from e;
+
+-- echo 7. three tables
+create table t3(id int, v int);
+insert into t3 values(1,100);
+insert into t3 values(2,200);
+-- sort select * from t1,t2,t3;
+-- sort select * from t3,t2,t1;
+-- sort select t1.id, t2.name, t3.v from t1,t2,t3 where t1.id=t2.id and t2.id=t3.id;
+-- sort select t1.id, t3.id from t1,t2,t3 where t1.id=t3.id;
+-- sort select t3.v, t1.* from t1,t2,t3 where t1.id=t3.id and t2.name='a';
+select * from t1,t2,e;
+select count(*) from t1,t2,t3;
+
+-- echo 8. duplicate join keys multiply
+create table d1(id int, x int);
+create table d2(id int, y int);
+insert into d1 values(1,1);
+insert into d1 values(1,2);
+insert into d1 values(2,3);
+insert into d2 values(1,7);
+insert into d2 values(1,8);
+insert into d2 values(3,9);
+-- sort select * from d1,d2 where d1.id=d2.id;
+-- sort select d1.x, d2.y from d1,d2 where d1.id=d2.id and d1.x>1;
+select count(*) from d1,d2 where d1.id=d2.id;
+select count(*) from d1,d2;
+
+-- echo 9. aggregates and expressions over several tables: the header is the text as written
+select count(*) from t1,t2;
+select max(t1.id) from t1,t2;
+select max(t1.id), min(t2.id) from t1,t2;
+select count(t1.id), count(t2.id) from t1,t2 where t1.id=t2.id;
+select avg(t1.age) from t1,t2;
+select min(t1.age), max(t2.name) from t1,t2 where t1.id=t2.id;
+-- sort select t1.id*2 from t1,t2;
+-- sort select t1.id+t2.id from t1,t2;
+
+-- echo 10. columns written without a table name resolve when only one table has them
+-- sort select name from t1,t2;
+-- sort select age, name from t1,t2;
+-- sort select name, t1.id from t1,t2;
+-- sort select * from t1,t2 where age>5;
+-- sort select * from t1,t2 where name='a';
+-- sort select t1.id from t1,t2 where age=10 and name='c';
+select id from t1,t2;
+select * from t1,t2 where id=1;
+select id, name from t1,t2;
+select name, id from t1,t2;
+select * from t1,t2 where t1.id=id;
+select nope from t1,t2;
+select * from t1,t2 where nope=1;
+
+-- echo 11. errors in a multi-table query fail and leave the server alone
+select t1.nope from t1,t2;
+select t2.nope from t1,t2;
+select * from t1,t2 where t1.id=t2.nope;
+select * from t1,t2 where t1.nope=t2.id;
+select * from t1,t9;
+select * from t9,t1;
+select t9.id from t1,t2;
+select * from t1,t2 where t9.id=1;
+select T1.id from t1,t2;
+select * from t1,t2 where T1.id=t2.id;
+select T1.* from t1,t2;
+select t3.* from t1,t2;
+select t9.* from t1,t2;
+select t1.* from t2;
+select * from t1,t1;
+select t1.id from t1,t2,t1;
+select * from t1,t2,t2;
+select count(t1.*) from t1,t2;
+select max(t1.*) from t1,t2;
+select count(*), t1.* from t1,t2;
+select (t1.*) from t1,t2;
+select t1.*+1 from t1,t2;
+select 1+t1.* from t1,t2;
+select -t1.* from t1,t2;
+select t1.* * 2 from t1,t2;
+select * from t1,t2 where t1.*=1;
+select * from t1,t2 where t1.id=t2.*;
+select t1.*. from t1,t2;
+select t1.*, from t1,t2;
+select * from t1,;
+select * from ,t1;
+-- sort select * from t1,t2 where t1.id=t2.id;
+select count(*) from t1,t2;
+
+-- echo 12. the star-position rule of select-meta still holds, and does not catch a table star
+select id, * from t1;
+select t1.id, * from t1,t2;
+select *, * from t1,t2;
+select t1.*, * from t1,t2;
+select (*) from t1,t2;
+-- sort select *, t2.* from t1,t2;
+-- sort select *, t1.id from t1,t2;
+
+-- echo 13. a star in an aggregate: only count(*)
+create table one(id int);
+insert into one values(1);
+insert into one values(2);
+select count(*) from one;
+select max(*) from one;
+select min(*) from one;
+select *+1 from one;
+select one.*+1 from one;
+select -one.* from one;
+select 1+* from one;
+select count(one.*) from one;
+select max(one.*) from one;
+select * from one;
+
+-- echo 14. the same joins with an index on a join column
+create table i1(id int, a int);
+create table i2(id int, b int);
+create index i1_id on i1(id);
+create index i2_id on i2(id);
+insert into i1 values(1,10);
+insert into i1 values(2,20);
+insert into i1 values(3,30);
+insert into i2 values(2,200);
+insert into i2 values(3,300);
+insert into i2 values(4,400);
+-- sort select * from i1,i2 where i1.id=i2.id;
+-- sort select * from i1,i2 where i1.id=2;
+-- sort select * from i1,i2 where i1.id>1 and i2.id<4;
+-- sort select * from i1,i2 where i2.id=3 and i1.id=i2.id;
+-- sort select i1.id, i2.id from i1,i2 where i1.id<i2.id;
+-- sort select * from i1,i2 where i1.id<>i2.id;
+create table n1(id int, a int);
+create table n2(id int, b int);
+insert into n1 values(1,10);
+insert into n1 values(2,20);
+insert into n1 values(3,30);
+insert into n2 values(2,200);
+insert into n2 values(3,300);
+insert into n2 values(4,400);
+-- sort select * from n1,n2 where n1.id=n2.id;
+-- sort select * from n1,n2 where n1.id=2;
+-- sort select * from n1,n2 where n1.id>1 and n2.id<4;
+-- sort select * from n1,n2 where n2.id=3 and n1.id=n2.id;
+-- sort select n1.id, n2.id from n1,n2 where n1.id<n2.id;
+-- sort select * from n1,n2 where n1.id<>n2.id;
+
+-- echo 15. rows are not materialised: three tables of 20 rows make 8000 combinations
+create table a(id int, x int);
+create table b(id int, y int);
+create table c(id int, z int);
+insert into a values(1,1);
+insert into a values(2,2);
+insert into a values(3,3);
+insert into a values(4,4);
+insert into a values(5,5);
+insert into a values(6,6);
+insert into a values(7,7);
+insert into a values(8,8);
+insert into a values(9,9);
+insert into a values(10,10);
+insert into a values(11,11);
+insert into a values(12,12);
+insert into a values(13,13);
+insert into a values(14,14);
+insert into a values(15,15);
+insert into a values(16,16);
+insert into a values(17,17);
+insert into a values(18,18);
+insert into a values(19,19);
+insert into a values(20,20);
+insert into b values(1,1);
+insert into b values(2,2);
+insert into b values(3,3);
+insert into b values(4,4);
+insert into b values(5,5);
+insert into b values(6,6);
+insert into b values(7,7);
+insert into b values(8,8);
+insert into b values(9,9);
+insert into b values(10,10);
+insert into b values(11,11);
+insert into b values(12,12);
+insert into b values(13,13);
+insert into b values(14,14);
+insert into b values(15,15);
+insert into b values(16,16);
+insert into b values(17,17);
+insert into b values(18,18);
+insert into b values(19,19);
+insert into b values(20,20);
+insert into c values(1,1);
+insert into c values(2,2);
+insert into c values(3,3);
+insert into c values(4,4);
+insert into c values(5,5);
+insert into c values(6,6);
+insert into c values(7,7);
+insert into c values(8,8);
+insert into c values(9,9);
+insert into c values(10,10);
+insert into c values(11,11);
+insert into c values(12,12);
+insert into c values(13,13);
+insert into c values(14,14);
+insert into c values(15,15);
+insert into c values(16,16);
+insert into c values(17,17);
+insert into c values(18,18);
+insert into c values(19,19);
+insert into c values(20,20);
+select count(*) from a,b,c;
+select count(*) from a,b;
+select count(*) from a,b,c where a.id=b.id;
+select count(*) from a,b,c where a.id=b.id and b.id=c.id;
+select max(a.x), min(b.y), count(c.z) from a,b,c where a.x>b.y and b.y>c.z;
+-- sort select * from a,b,c where a.id=b.id and b.id=c.id and a.x>17;
+-- sort select a.id, c.id from a,b,c where a.x=18 and b.y=19 and c.z>18;
+
+-- echo 16. still alive
+select * from t1,t2 where t1.id=t2.id;

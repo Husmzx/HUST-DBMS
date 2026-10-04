@@ -586,6 +586,10 @@ expression:
     | '*' {
       $$ = new StarExpr();
     }
+    | ID DOT '*' {
+      // t.*：带表名的星号，展开成这张表的全部列。ID 的内存由词法器统一释放，StarExpr 自己拷贝表名
+      $$ = new StarExpr($1);
+    }
     | unsigned_value {
       $$ = new ValueExpr(*$1);
       $$->set_name(token_name(sql_string, &@$));

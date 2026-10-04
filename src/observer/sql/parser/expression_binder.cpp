@@ -33,14 +33,23 @@ Table *BinderContext::find_table(const char *table_name) const
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-static void wildcard_fields(Table *table, vector<unique_ptr<Expression>> &expressions)
+// 表头里的列名：单表查询不带表名（哪怕写成 t.id），多表查询每列都带表名（t1.id）。见《实验需求文档》§4
+static string field_display_name(const BinderContext &context, Table *table, const char *field_name)
+{
+  if (context.query_tables().size() > 1) {
+    return string(table->name()) + "." + field_name;
+  }
+  return field_name;
+}
+
+static void wildcard_fields(const BinderContext &context, Table *table, vector<unique_ptr<Expression>> &expressions)
 {
   const TableMeta &table_meta = table->table_meta();
   const int        field_num  = table_meta.field_num();
   for (int i = table_meta.sys_field_num(); i < field_num; i++) {
     Field      field(table, table_meta.field(i));
     FieldExpr *field_expr = new FieldExpr(field);
-    field_expr->set_name(field.field_name());
+    field_expr->set_name(field_display_name(context, table, field.field_name()));
     expressions.emplace_back(field_expr);
   }
 }
@@ -126,7 +135,7 @@ RC ExpressionBinder::bind_star_expression(
   }
 
   for (Table *table : tables_to_wildcard) {
-    wildcard_fields(table, bound_expressions);
+    wildcard_fields(context_, table, bound_expressions);
   }
 
   return RC::SUCCESS;
@@ -146,12 +155,26 @@ RC ExpressionBinder::bind_unbound_field_expression(
 
   Table *table = nullptr;
   if (is_blank(table_name)) {
-    if (context_.query_tables().size() != 1) {
-      LOG_INFO("cannot determine table for field: %s", field_name);
-      return RC::SCHEMA_TABLE_NOT_EXIST;
+    if (context_.query_tables().size() == 1) {
+      table = context_.query_tables()[0];
+    } else {
+      // 多表查询里不带表名的列：只有一张表有这一列才算数；几张表都有是歧义（MySQL: Column 'id' is ambiguous），
+      // 都没有是未知列。where 条件里同样的规则在 FilterStmt 的 get_table_and_field。
+      for (Table *candidate : context_.query_tables()) {
+        if (nullptr == candidate->table_meta().field(field_name)) {
+          continue;
+        }
+        if (nullptr != table) {
+          LOG_INFO("column is ambiguous: %s", field_name);
+          return RC::INVALID_ARGUMENT;
+        }
+        table = candidate;
+      }
+      if (nullptr == table) {
+        LOG_INFO("no such field in any table of the from list: %s", field_name);
+        return RC::SCHEMA_FIELD_MISSING;
+      }
     }
-
-    table = context_.query_tables()[0];
   } else {
     table = context_.find_table(table_name);
     if (nullptr == table) {
@@ -161,7 +184,7 @@ RC ExpressionBinder::bind_unbound_field_expression(
   }
 
   if (0 == strcmp(field_name, "*")) {
-    wildcard_fields(table, bound_expressions);
+    wildcard_fields(context_, table, bound_expressions);
   } else {
     const FieldMeta *field_meta = table->table_meta().field(field_name);
     if (nullptr == field_meta) {
@@ -171,7 +194,7 @@ RC ExpressionBinder::bind_unbound_field_expression(
 
     Field      field(table, field_meta);
     FieldExpr *field_expr = new FieldExpr(field);
-    field_expr->set_name(field_name);
+    field_expr->set_name(field_display_name(context_, table, field_name));
     bound_expressions.emplace_back(field_expr);
   }
 
@@ -321,6 +344,12 @@ RC ExpressionBinder::bind_arithmetic_expression(
   unique_ptr<Expression>        &left_expr  = arithmetic_expr->left();
   unique_ptr<Expression>        &right_expr = arithmetic_expr->right();
 
+  // * 和 t.* 不是表达式，不能参与运算（MySQL: 语法错误）。不拦住的话它们展开成各列，只有一列的表上会被当成 col+1
+  if (left_expr->type() == ExprType::STAR || (right_expr != nullptr && right_expr->type() == ExprType::STAR)) {
+    LOG_INFO("a star cannot be an operand of an arithmetic expression");
+    return RC::INVALID_ARGUMENT;
+  }
+
   RC rc = bind_expression(left_expr, child_bound_expressions);
   if (OB_FAIL(rc)) {
     return rc;
@@ -420,7 +449,14 @@ RC ExpressionBinder::bind_aggregate_expression(
   unique_ptr<Expression>        &child_expr = unbound_aggregate_expr->child();
   vector<unique_ptr<Expression>> child_bound_expressions;
 
-  if (child_expr->type() == ExprType::STAR && aggregate_type == AggregateExpr::Type::COUNT) {
+  if (child_expr->type() == ExprType::STAR) {
+    // 只有不带表名的 count(*) 合法。MySQL 对 max(*)、count(t.*) 都是语法错误；不拦住的话它们会展开成各列，
+    // 在只有一列的表上还会被当成 max(col) / count(col)
+    auto star_expr = static_cast<StarExpr *>(child_expr.get());
+    if (aggregate_type != AggregateExpr::Type::COUNT || !is_blank(star_expr->table_name())) {
+      LOG_INFO("only count(*) accepts a star: %s", aggregate_name);
+      return RC::INVALID_ARGUMENT;
+    }
     ValueExpr *value_expr = new ValueExpr(Value(1));
     child_expr.reset(value_expr);
   } else {

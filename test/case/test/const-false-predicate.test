@@ -1,0 +1,116 @@
+-- echo init
+create table t(id int, num int);
+create table t2(id int, num int);
+create table ti(id int, num int);
+create index ti_id on ti(id);
+create table e(id int, num int);
+insert into t values(1,10);
+insert into t values(2,20);
+insert into t values(3,30);
+insert into t2 values(1,100);
+insert into t2 values(2,200);
+insert into ti values(1,10);
+insert into ti values(2,20);
+insert into ti values(3,30);
+
+-- echo 1. aggregates under an always-false condition
+select count(*) from t where 1=0;
+select max(id) from t where 1=2;
+-- sort select id, count(*) from t where 1=0 group by id;
+select count(*) from t, t2 where 1=0;
+select * from t where 1=0;
+SELECT COUNT(*) FROM t WHERE 1=0;
+select count(id), max(num), min(num), sum(num), avg(num) from t where 1=0;
+select count(id) from t where 1=0 group by num;
+
+-- echo 2. always-true condition, same statements
+select count(*) from t where 1=1;
+select max(id) from t where 1=1;
+-- sort select id, count(*) from t where 1=1 group by id;
+select count(*) from t, t2 where 1=1;
+select * from t where 1=1;
+select count(id), max(num), min(num), sum(num), avg(num) from t where 1=1;
+
+-- echo 3. other forms of constant conditions
+select count(*) from t where 1<>1;
+select count(*) from t where 1>2;
+select count(*) from t where 2>1;
+select count(*) from t where 'a'='b';
+select count(*) from t where 'a'='a';
+select count(*) from t where 1.5>1;
+select count(*) from t where 1=0 and 1=0;
+select count(*) from t where 1=1 and 1=1;
+select count(*) from t where 1=1 and 1=0;
+select count(*) from t where 1=0 and 1=1;
+select count(*) from t where 1=0 and 2=0;
+
+-- echo 4. a constant mixed with column conditions: the constant may be first, in the middle or last
+select count(*) from t where 1=0 and id=1;
+select count(*) from t where id=1 and 1=0;
+select count(*) from t where num=10 and 1=0 and id=1;
+select count(*) from t where 1=0 and id=1 and num=10;
+select count(*) from t where id=1 and num=10 and 1=0;
+select * from t where 1=0 and id=1;
+select * from t where id=1 and 1=0;
+select id from t where num=10 and 1=0 and id=1;
+select count(*) from t where 1=1 and id=1;
+select count(*) from t where id=1 and 1=1;
+select count(*) from t where 1=1 and 2=2 and id=1;
+select count(*) from t where id=1 and 1=1 and num=10;
+select * from t where 1=1 and id=1;
+select * from t where id>1 and 1=1 and num<30;
+-- sort select id, count(*) from t where id=1 and 1=0 group by id;
+select count(*) from t where id=1 and 1=0 group by num;
+
+-- echo 5. the same through an index
+select count(*) from ti where 1=0;
+select count(*) from ti where 1=0 and id=1;
+select count(*) from ti where id=1 and 1=0;
+select * from ti where id=1 and 1=0;
+select * from ti where 1=0 and id=1;
+select * from ti where id>0 and 1=0 and num>0;
+select count(*) from ti where id=1 and 1=1;
+select * from ti where 1=1 and id=2;
+select max(num) from ti where id=3 and 1=0;
+select max(num) from ti where id=3 and 1=1;
+
+-- echo 6. join with a constant
+select count(*) from t, t2 where 1=0 and t.id=t2.id;
+select count(*) from t, t2 where t.id=t2.id and 1=0;
+select count(*) from t, t2 where t.id=t2.id and 1=1;
+select count(*) from t, t2 where 1=1 and t.id=t2.id;
+
+-- echo 7. empty table
+select count(*) from e where 1=0;
+select count(*) from e where 1=1;
+select max(id) from e where 1=0;
+select * from e where 1=0;
+
+-- echo 8. update and delete: the row counts do not show, so check the table afterwards
+delete from t where 1=0;
+select * from t;
+delete from t where 1=0 and id=1;
+select * from t;
+delete from t where id=1 and 1=0;
+select * from t;
+update t set num=99 where 1=0;
+select * from t;
+update t set num=99 where 1=0 and id=2;
+select * from t;
+update t set num=99 where id=2 and 1=0;
+select * from t;
+delete from ti where id=1 and 1=0;
+select * from ti;
+update ti set num=99 where 1=0 and id=2;
+select * from ti;
+delete from t where 1=1 and 2=2 and id=1;
+select * from t;
+update t set num=99 where id=2 and 1=1;
+select * from t;
+delete from t where 1=1 and id=3;
+select * from t;
+
+-- echo 9. the server is still fine
+select count(*) from t;
+select count(*) from t2;
+select * from ti;

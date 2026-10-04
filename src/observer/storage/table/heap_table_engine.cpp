@@ -235,16 +235,21 @@ RC HeapTableEngine::insert_entry_of_indexes(const char *record, const RID &rid)
 
 RC HeapTableEngine::delete_entry_of_indexes(const char *record, const RID &rid, bool error_on_not_exists)
 {
-  RC rc = RC::SUCCESS;
+  // 要把这一行的条目从每个索引里都删掉。某个索引里没有这个条目（NULL 不进索引、或者这个索引正是插入失败的那个）
+  // 在 error_on_not_exists 为 false 时不算错误，要继续删后面的索引，否则后面的索引会留下这一行的条目
+  RC result = RC::SUCCESS;
   for (Index *index : indexes_) {
-    rc = index->delete_entry(record, &rid);
-    if (rc != RC::SUCCESS) {
-      if (rc != RC::RECORD_INVALID_KEY || !error_on_not_exists) {
-        break;
-      }
+    RC rc = index->delete_entry(record, &rid);
+    if (rc == RC::SUCCESS) {
+      continue;
     }
+    if ((rc == RC::RECORD_NOT_EXIST || rc == RC::RECORD_INVALID_KEY) && !error_on_not_exists) {
+      continue;
+    }
+    result = rc;
+    break;
   }
-  return rc;
+  return result;
 }
 
 RC HeapTableEngine::sync()

@@ -1,0 +1,144 @@
+-- echo 1. must-pass list: an empty string in a char column used to crash the server
+create table t(id int, s char(4));
+insert into t values(1,'');
+select * from t;
+insert into t values(2,'ab');
+update t set s='' where id=2;
+select * from t where s='';
+select * from t;
+select * from t where s<>'';
+select * from t where s='ab';
+
+-- echo 2. insert paths: several char columns, double quotes, a value that fills the column, char(1), char as the only column
+create table m(id int, a char(4), b char(4), f float);
+insert into m values(1,'','',1.5);
+insert into m values(2,"","x",2.5);
+insert into m values(3,'y','',3.5);
+insert into m values(4,'abcd','',4.5);
+-- sort select * from m;
+select id, a from m where id=1;
+select a from m where id=1;
+select b, a from m where id=2;
+create table c1(s char(1));
+insert into c1 values('');
+insert into c1 values('a');
+-- sort select * from c1;
+-- sort select * from c1 where s='';
+
+-- echo 3. every comparison operator against the empty string, literal on either side, column against column
+-- sort select * from m where a='';
+-- sort select * from m where a<>'';
+-- sort select * from m where a>'';
+-- sort select * from m where a>='';
+-- sort select * from m where a<'';
+-- sort select * from m where a<='';
+-- sort select * from m where ''=a;
+-- sort select * from m where ''<a;
+-- sort select * from m where a=b;
+-- sort select * from m where a<>b;
+-- sort select * from m where a='' and b='';
+-- sort select * from m where a='' and f>2;
+-- sort select * from m where ''='';
+-- sort select * from m where ''<>'';
+-- sort select * from m where ''='x';
+
+-- echo 4. aggregates over empty strings
+select count(*) from m where a='';
+select count(a) from m;
+select min(a) from m;
+select max(a) from m;
+select min(b), max(b) from m;
+select count(*), min(a), max(a) from m where a='';
+
+-- echo 5. update: a value to the empty string (no residue of the old value), back again, by an empty-string condition
+update m set a='' where id=3;
+-- sort select * from m;
+update m set a='zz' where a='';
+-- sort select * from m;
+update m set a='' where b='';
+-- sort select * from m;
+update m set id=9 where a='';
+-- sort select * from m;
+update m set a='abc' where id=2;
+update m set a='' where id=2;
+select * from m where id=2;
+select * from m where a='abc';
+
+-- echo 6. delete by an empty-string condition
+delete from m where a='' and b='';
+-- sort select * from m;
+delete from m where a='';
+-- sort select * from m;
+
+-- echo 7. an empty string where the column is not a char column must fail, and the server carries on
+insert into m values(7,'q','r',7.5);
+insert into m values('',1,'',1.0);
+insert into m values(5,'','','');
+create table d(id int, dt date);
+insert into d values(1,'');
+update m set id='' where id=7;
+select count(*) from d;
+select * from m where id=7;
+insert into m values(5,'','',1.0);
+select * from m where id=5;
+
+-- echo 8. the same data with an index on the char column: results must equal the non-indexed ones
+create table ti(id int, s char(4));
+create index i_s on ti(s);
+create table tn(id int, s char(4));
+insert into ti values(1,'');
+insert into ti values(2,'ab');
+insert into ti values(3,'');
+insert into ti values(4,'b');
+insert into tn values(1,'');
+insert into tn values(2,'ab');
+insert into tn values(3,'');
+insert into tn values(4,'b');
+-- sort select * from ti where s='';
+-- sort select * from tn where s='';
+-- sort select * from ti where s<>'';
+-- sort select * from tn where s<>'';
+-- sort select * from ti where s>'';
+-- sort select * from tn where s>'';
+-- sort select * from ti where s>='';
+-- sort select * from tn where s>='';
+-- sort select * from ti where s<'b';
+-- sort select * from tn where s<'b';
+-- sort select * from ti where s<='';
+-- sort select * from tn where s<='';
+-- sort select * from ti where ''=s;
+-- sort select * from tn where ''=s;
+select count(*) from ti where s='';
+select count(*) from tn where s='';
+select min(s), max(s) from ti;
+select min(s), max(s) from tn;
+update ti set s='' where id=2;
+update tn set s='' where id=2;
+-- sort select * from ti where s='';
+-- sort select * from tn where s='';
+update ti set s='ab' where id=1;
+update tn set s='ab' where id=1;
+-- sort select * from ti where s='';
+-- sort select * from tn where s='';
+-- sort select * from ti where s='ab';
+-- sort select * from tn where s='ab';
+delete from ti where s='';
+delete from tn where s='';
+-- sort select * from ti;
+-- sort select * from tn;
+
+-- echo 9. an index created after the table already holds empty strings
+create table ta(id int, s char(4));
+insert into ta values(1,'');
+insert into ta values(2,'x');
+insert into ta values(3,'');
+create index i_ta on ta(s);
+-- sort select * from ta where s='';
+-- sort select * from ta where s<>'';
+insert into ta values(4,'');
+-- sort select * from ta where s='';
+delete from ta where s='';
+-- sort select * from ta;
+
+-- echo 10. still alive
+select * from t;

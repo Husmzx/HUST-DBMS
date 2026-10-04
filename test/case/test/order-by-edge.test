@@ -1,0 +1,168 @@
+-- echo 1. must-pass list (the official primary-order-by shape): several keys, mixed directions, with a where
+create table t(id int not null, score float not null, name char(4) not null, d date not null);
+insert into t values(3,1.0,'a','2020-03-01');
+insert into t values(1,2.0,'b','2020-01-01');
+insert into t values(4,3.0,'c','2020-02-01');
+insert into t values(3,2.0,'c','2020-03-01');
+insert into t values(3,4.0,'c','2021-01-01');
+insert into t values(3,3.0,'d','2019-12-31');
+insert into t values(3,2.0,'f','2020-03-01');
+select * from t order by id, score, name;
+select * from t order by id desc, score asc, name desc;
+select * from t where id=3 and name>='a' order by score desc, name;
+
+-- echo 2. one key: default is ascending; a key with no ties so the order is fully defined
+create table s(id int not null, v int not null, w float not null);
+insert into s values(1,50,5.5),(2,-3,0.5),(3,0,-1.25),(4,7,2.0),(5,100,-9.5),(6,-100,3.75),(7,42,0.0);
+select * from s order by v;
+select * from s order by v asc;
+select * from s order by v desc;
+select * from s order by w;
+select * from s order by w desc;
+select * from s order by id desc;
+select id from s order by v;
+select v from s order by v desc;
+select * from s order by S.v;
+select * from s order by s.v desc;
+select * from s order by V;
+select * from s order by Id Desc;
+
+-- echo 3. several keys: ties on the first key are broken by the next ones, each with its own direction
+select * from t order by id;
+select id, score from t order by id, score desc, name desc;
+select id, name from t order by id desc, name, score;
+select * from t order by name desc, id desc, score desc;
+select * from t order by name, score desc, id;
+select * from t order by id asc, score asc, name asc;
+select * from t order by id desc, score desc, name desc;
+select * from t order by d, id, score, name;
+select * from t order by d desc, score desc, name;
+select * from t order by id, id desc, score, name;
+
+-- echo 4. the sort key need not be in the select list, and may be listed in another order than the columns
+select name from t order by score, name;
+select id from t order by name desc, score, id;
+select name, id from t order by id desc, score desc, name;
+select score from t order by d, id, score, name;
+select d from t order by score desc, name desc, id;
+select id, id from t order by id desc, score, name;
+
+-- echo 5. with a where, including one that matches nothing (the header is still printed) and one with an index
+select * from t where score>=2 order by id, score, name;
+select name from t where id=3 order by score desc, name desc;
+select * from t where id=99 order by id;
+select * from t where 1=0 order by id;
+select id from t where name='c' and score>2 order by score;
+create table ti(id int not null, v int not null);
+create index ti_v on ti(v);
+create index ti_id on ti(id);
+insert into ti values(1,30),(2,10),(3,20),(4,10),(5,40),(6,20);
+select * from ti order by v, id;
+select * from ti where v=10 order by id desc;
+select * from ti where v=20 order by id desc;
+select * from ti where id=3 order by v;
+select * from ti where v>10 order by v desc, id desc;
+
+-- echo 6. date, char and float keys; an empty string sorts first; negative numbers and zero
+create table ty(c char(4) not null, f float not null, dt date not null, n int not null);
+insert into ty values('b',1.5,'2020-01-03',3),('',0.0,'2019-12-31',-2),('a',-1.5,'2021-02-28',0),('ab',2.25,'2020-02-29',1),('abc',-0.5,'1970-01-01',-7),('c',9.5,'2038-01-19',9);
+select * from ty order by c;
+select * from ty order by c desc;
+select * from ty order by f;
+select * from ty order by f desc;
+select * from ty order by dt;
+select * from ty order by dt desc;
+select * from ty order by n;
+select * from ty order by n desc;
+select c from ty order by dt desc;
+select n from ty order by c, n;
+
+-- echo 7. NULL sorts first in ascending order and last in descending order
+create table nu(id int not null, num int null, name char(4) null, dt date null, f float null);
+insert into nu values(1,18,'a','2020-01-01',1.5);
+insert into nu values(2,null,null,null,null);
+insert into nu values(3,12,'',null,2.5);
+insert into nu values(4,null,'b','2021-01-01',null);
+insert into nu values(5,15,null,'2020-01-01',0.5);
+select * from nu order by num, id;
+select * from nu order by num desc, id;
+select * from nu order by name, id;
+select * from nu order by name desc, id desc;
+select * from nu order by dt, id;
+select * from nu order by dt desc, id;
+select * from nu order by f, id;
+select * from nu order by f desc, id desc;
+select id from nu order by num, name, id;
+select id from nu order by num desc, name desc, id desc;
+select * from nu where num is not null order by num;
+select * from nu where num is null order by id desc;
+select id, num from nu order by dt, num desc, id;
+
+-- echo 8. two tables: qualified keys, a key that only one table has, a header with table names
+create table t1(id int not null, a int not null);
+create table t2(id int not null, b int not null, name char(4) not null);
+insert into t1 values(1,10),(2,20),(3,30);
+insert into t2 values(1,100,'x'),(2,200,'y'),(3,300,'x');
+select * from t1,t2 order by t1.id, t2.id;
+select * from t1,t2 order by t1.id desc, t2.id desc;
+select t1.id, t2.b from t1,t2 order by t2.b desc, t1.id;
+select t2.name, t1.a from t1,t2 where t1.id=t2.id order by t2.name, t1.a desc;
+select * from t1,t2 where t1.id=t2.id order by b desc;
+select * from t1,t2 where t1.id=t2.id order by a desc, b;
+select t1.id from t1,t2 order by t2.b, t1.a, t2.id;
+select a, b from t1,t2 order by b desc, a;
+select * from t1,t2 order by id;
+select * from t1,t2 order by t3.id;
+select * from t1,t2 order by T1.id;
+select * from t1,t2 order by t1.nope;
+select * from t1,t2 order by nope;
+
+-- echo 9. errors: unknown column or table, malformed lists; the server carries on
+select * from t order by nope;
+select * from t order by t.nope;
+select * from t order by t9.id;
+select * from t order by T.id;
+select * from t9 order by id;
+select * from t order by;
+select * from t order by id,;
+select * from t order by ,id;
+select * from t order by id asc desc;
+select * from t order by id ascending;
+select * from t order by by id;
+select * from t order id;
+select * from t by id;
+select * from t order by id id;
+select * from t order by id where id=1;
+select * from t where id=1 order by id order by id;
+select * from t order by __trx_xid_begin;
+select count(*) from t;
+
+-- echo 10. keywords in any case; order by after delete and update
+SELECT * FROM s ORDER BY v DESC;
+Select * From s Order By v Asc;
+delete from s where v<0;
+select * from s order by v;
+update s set v=-5 where id=5;
+select * from s order by v;
+update s set v=1000 where id=1;
+select * from s order by v desc;
+insert into s values(8,3,0.25),(9,-1,1.0);
+select * from s order by v, id;
+select id from s order by w, id;
+
+-- echo 11. a long input: 30 rows inserted in a scrambled order come out sorted
+create table big(id int not null, k int not null);
+insert into big values(17,5),(3,28),(22,11),(9,2),(30,19),(1,25),(14,8),(26,14),(5,30),(11,1),(28,22),(20,17),(7,9),(24,26),(16,4),(2,13),(29,21),(13,27),(8,6),(21,16),(4,23),(27,3),(10,29),(19,10),(15,20),(25,7),(6,15),(12,24),(23,12),(18,18);
+select * from big order by k;
+select id from big order by k desc;
+select * from big where k>10 order by id desc;
+select count(*) from big;
+
+-- echo 12. an aggregate without group by returns its one row; the order by is accepted and has no effect
+select count(*) from t order by id;
+select max(id) from t order by name;
+select id, count(*) from t order by id;
+select count(*) from t;
+
+-- echo 13. still alive
+select * from t order by id, score, name;

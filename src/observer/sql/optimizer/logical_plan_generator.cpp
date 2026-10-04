@@ -22,6 +22,7 @@ See the Mulan PSL v2 for more details. */
 #include "sql/operator/explain_logical_operator.h"
 #include "sql/operator/insert_logical_operator.h"
 #include "sql/operator/join_logical_operator.h"
+#include "sql/operator/order_by_logical_operator.h"
 #include "sql/operator/logical_operator.h"
 #include "sql/operator/predicate_logical_operator.h"
 #include "sql/operator/project_logical_operator.h"
@@ -146,12 +147,38 @@ RC LogicalPlanGenerator::create_plan(SelectStmt *select_stmt, unique_ptr<Logical
     last_oper = &group_by_oper;
   }
 
-  unique_ptr<LogicalOperator> project_oper = make_unique<ProjectLogicalOperator>(std::move(select_stmt->query_expressions()));
+  // order by：投影的输出 = select 列表 + select 里没有的排序键（作为隐藏列放在后面），排序之后只输出 select 列表
+  vector<unique_ptr<Expression>> project_expressions = std::move(select_stmt->query_expressions());
+  const int                      visible_cells       = static_cast<int>(project_expressions.size());
+  vector<int>                    sort_positions;
+  for (const unique_ptr<Expression> &key : select_stmt->order_by()) {
+    int position = -1;
+    for (int i = 0; i < visible_cells; i++) {
+      if (project_expressions[i]->type() == ExprType::FIELD && project_expressions[i]->equal(*key)) {
+        position = i;
+        break;
+      }
+    }
+    if (position < 0) {
+      project_expressions.emplace_back(key->copy());
+      position = static_cast<int>(project_expressions.size()) - 1;
+    }
+    sort_positions.push_back(position);
+  }
+
+  unique_ptr<LogicalOperator> project_oper = make_unique<ProjectLogicalOperator>(std::move(project_expressions));
   if (*last_oper) {
     project_oper->add_child(std::move(*last_oper));
   }
 
   last_oper = &project_oper;
+
+  unique_ptr<LogicalOperator> order_by_oper;
+  if (!sort_positions.empty()) {
+    order_by_oper = make_unique<OrderByLogicalOperator>(sort_positions, select_stmt->order_ascending(), visible_cells);
+    order_by_oper->add_child(std::move(*last_oper));
+    last_oper = &order_by_oper;
+  }
 
   logical_operator = std::move(*last_oper);
   return RC::SUCCESS;

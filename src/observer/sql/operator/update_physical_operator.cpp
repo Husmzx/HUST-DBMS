@@ -60,11 +60,32 @@ RC UpdatePhysicalOperator::open(Trx *trx)
     return rc;
   }
 
+  // 一条 update 要么改完所有行，要么一行都不改（唯一索引冲突、写入失败都会让整条语句失败）。默认的 vacuous 事务
+  // 没有回滚，所以记下每一行"旧记录/新记录"，中途失败就倒序撤销。
+  //
+  // 每一行是先删旧行、再插新行：先插新行的话，唯一索引下只改非键列也会因为同键冲突而失败。
+  vector<pair<Record, Record>> done;  // <旧记录, 新记录>，新记录带着插入后的 rid
+  auto undo_all = [this, &done]() {
+    for (size_t i = done.size(); i > 0; i--) {
+      Record &old_rec = done[i - 1].first;
+      Record &new_rec = done[i - 1].second;
+      RC      rc2     = trx_->delete_record(table_, new_rec);
+      if (OB_SUCC(rc2)) {
+        rc2 = trx_->insert_record(table_, old_rec);
+      }
+      if (OB_FAIL(rc2)) {
+        LOG_ERROR("failed to roll back an updated row: %s", strrc(rc2));
+      }
+    }
+    done.clear();
+  };
+
   for (Record &old_record : records_) {
     Record new_record;
     rc = table_->make_updated_record(old_record, field_, value_, new_record);
     if (OB_FAIL(rc)) {
       LOG_WARN("failed to make the updated record: %s", strrc(rc));
+      undo_all();
       return rc;
     }
 
@@ -76,23 +97,26 @@ RC UpdatePhysicalOperator::open(Trx *trx)
       continue;
     }
 
-    // 先插入新行，再删除旧行：插入失败时旧行还在
-    rc = trx_->insert_record(table_, new_record);
-    if (OB_FAIL(rc)) {
-      LOG_WARN("failed to insert the updated record: %s", strrc(rc));
-      return rc;
-    }
-
     rc = trx_->delete_record(table_, old_record);
     if (OB_FAIL(rc)) {
       LOG_WARN("failed to delete the old record: %s", strrc(rc));
-      // 旧行删不掉，就把刚插入的新行撤回，免得表里同时有新旧两行
-      RC rc2 = trx_->delete_record(table_, new_record);
-      if (OB_FAIL(rc2)) {
-        LOG_ERROR("failed to withdraw the inserted record: %s", strrc(rc2));
-      }
+      undo_all();
       return rc;
     }
+
+    rc = trx_->insert_record(table_, new_record);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("failed to insert the updated record: %s", strrc(rc));
+      // 新行写不进去（比如键重复），先把这一行的旧记录放回去，再撤销前面已经改好的行
+      RC rc2 = trx_->insert_record(table_, old_record);
+      if (OB_FAIL(rc2)) {
+        LOG_ERROR("failed to put the old record back: %s", strrc(rc2));
+      }
+      undo_all();
+      return rc;
+    }
+
+    done.emplace_back(old_record, new_record);
   }
 
   return RC::SUCCESS;

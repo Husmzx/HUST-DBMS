@@ -123,6 +123,8 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
         NULLABLE
         IS
         UNIQUE
+        ORDER
+        ASC
 
 /** union 中定义各种数据类型，真实生成的代码也是union类型，所以不能有非POD类型的数据 **/
 %union {
@@ -137,6 +139,8 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
   vector<unique_ptr<Expression>> *           expression_list;
   vector<Value> *                            value_list;
   vector<vector<Value>> *                    insert_rows;
+  vector<OrderByItem> *                      order_by_list;
+  OrderByItem *                              order_by_item;
   vector<ConditionSqlNode> *                 condition_list;
   vector<RelAttrSqlNode> *                   rel_attr_list;
   vector<string> *                           relation_list;
@@ -154,6 +158,8 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
 %destructor { delete $$; } <expression_list>
 %destructor { delete $$; } <value_list>
 %destructor { delete $$; } <insert_rows>
+%destructor { delete $$; } <order_by_list>
+%destructor { delete $$; } <order_by_item>
 %destructor { delete $$; } <condition_list>
 // %destructor { delete $$; } <rel_attr_list>
 %destructor { delete $$; } <relation_list>
@@ -180,6 +186,9 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
 %type <attr_info>           attr_def
 %type <value_list>          value_list
 %type <insert_rows>          insert_row_list
+%type <order_by_list>        order_by
+%type <order_by_list>        order_item_list
+%type <order_by_item>        order_item
 %type <condition_list>      where
 %type <condition_list>      condition_list
 %type <cstring>             storage_format
@@ -561,7 +570,7 @@ update_stmt:      /*  update 语句的语法解析树*/
     }
     ;
 select_stmt:        /*  select 语句的语法解析树*/
-    SELECT expression_list FROM rel_list where group_by
+    SELECT expression_list FROM rel_list where group_by order_by
     {
       $$ = new ParsedSqlNode(SCF_SELECT);
       if ($2 != nullptr) {
@@ -582,6 +591,11 @@ select_stmt:        /*  select 语句的语法解析树*/
       if ($6 != nullptr) {
         $$->selection.group_by.swap(*$6);
         delete $6;
+      }
+
+      if ($7 != nullptr) {
+        $$->selection.order_by.swap(*$7);
+        delete $7;
       }
     }
     ;
@@ -817,6 +831,53 @@ group_by:
       // group by 的表达式范围与select查询值的表达式范围是不同的，比如group by不支持 *
       // 但是这里没有处理。
       $$ = $3;
+    }
+    ;
+order_by:
+    /* empty */
+    {
+      $$ = nullptr;
+    }
+    | ORDER BY order_item_list
+    {
+      $$ = $3;
+    }
+    ;
+order_item_list:
+    order_item
+    {
+      $$ = new vector<OrderByItem>;
+      $$->emplace_back(std::move(*$1));
+      delete $1;
+    }
+    | order_item_list COMMA order_item
+    {
+      $$ = $1;
+      $$->emplace_back(std::move(*$3));
+      delete $3;
+    }
+    ;
+order_item:
+    rel_attr
+    {
+      $$ = new OrderByItem;
+      $$->attr = *$1;
+      $$->ascending = true;
+      delete $1;
+    }
+    | rel_attr ASC
+    {
+      $$ = new OrderByItem;
+      $$->attr = *$1;
+      $$->ascending = true;
+      delete $1;
+    }
+    | rel_attr DESC
+    {
+      $$ = new OrderByItem;
+      $$->attr = *$1;
+      $$->ascending = false;
+      delete $1;
     }
     ;
 load_data_stmt:

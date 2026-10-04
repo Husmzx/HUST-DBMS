@@ -1,0 +1,415 @@
+-- echo 1. the three ways to declare a nullable column, case-insensitive; a bare char is char(4)
+create table a1(id int not null, v int null);
+create table a2(id int not null, v int nullable);
+create table a3(id int not null, v int NULL, w float Nullable, c char(4) nullable, d date NULL);
+create table a4(id int not null, v char nullable);
+insert into a1 values(1,null);
+insert into a2 values(1,NULL);
+insert into a3 values(1,Null,nULL,nuLL,NuLl);
+insert into a4 values(1,null);
+select * from a1;
+select * from a2;
+select * from a3;
+select * from a4;
+
+-- echo 2. a column is not nullable unless it says so (MiniOB differs from MySQL here)
+create table dn(id int, v int);
+# deviation V5: FAILURE
+insert into dn values(1,null);
+insert into dn values(2,3);
+# deviation V5: skip
+select * from dn;
+create table nn(id int not null, v int not null);
+insert into nn values(1,null);
+insert into nn values(null,1);
+insert into nn values(1,2);
+select * from nn;
+
+-- echo 3. the data used below: the same rows in a plain table t and in ti with an index on every nullable column
+create table t(id int not null, num int null, price float null, name char(4) null, birthday date null);
+create table ti(id int not null, num int null, price float null, name char(4) null, birthday date null);
+create index i_num on ti(num);
+create index i_name on ti(name);
+create index i_bd on ti(birthday);
+insert into t values(1,18,10.5,'ann','2020-01-01');
+insert into t values(2,null,20.0,'bob','2010-01-11');
+insert into t values(3,12,null,null,null);
+insert into t values(4,15,30.0,'','2021-01-31');
+insert into t values(5,null,null,null,null);
+insert into t values(6,NULL,Null,nUll,NULL);
+insert into ti values(1,18,10.5,'ann','2020-01-01');
+insert into ti values(2,null,20.0,'bob','2010-01-11');
+insert into ti values(3,12,null,null,null);
+insert into ti values(4,15,30.0,'','2021-01-31');
+insert into ti values(5,null,null,null,null);
+insert into ti values(6,NULL,Null,nUll,NULL);
+-- sort select * from t;
+-- sort select * from ti;
+-- sort select num, name from t;
+-- sort select price, birthday from t;
+
+-- echo 4. is null / is not null on every column type, with and without an index; an empty string is not null
+-- sort select * from t where num is null;
+-- sort select * from ti where num is null;
+-- sort select * from t where num is not null;
+-- sort select * from ti where num is not null;
+-- sort select * from t where price is null;
+-- sort select * from ti where price is null;
+-- sort select * from t where price is not null;
+-- sort select * from t where name is null;
+-- sort select * from ti where name is null;
+-- sort select * from t where name is not null;
+-- sort select * from ti where name is not null;
+-- sort select * from t where birthday is null;
+-- sort select * from ti where birthday is null;
+-- sort select * from t where birthday is not null;
+-- sort select * from ti where birthday is not null;
+-- sort select * from t where id is null;
+-- sort select * from t where id is not null;
+-- sort select * from t where name='';
+-- sort select * from ti where name='';
+-- sort select * from t where NUM IS NULL;
+-- sort select * from t where num Is Not Null;
+-- sort select * from t where num is null and name is null;
+-- sort select * from t where num is null and name is not null;
+-- sort select * from t where num is not null and price is not null and birthday is not null;
+-- sort select * from t where num is null and id>2;
+-- sort select * from ti where num is null and id>2;
+-- sort select * from t where t.num is null;
+
+-- echo 5. a comparison with NULL is never true, either side, every operator (the document: NULL against anything is FALSE)
+-- sort select * from t where num=null;
+-- sort select * from t where null=num;
+-- sort select * from t where num<>null;
+-- sort select * from t where num<null;
+-- sort select * from t where num>null;
+-- sort select * from t where num<=null;
+-- sort select * from t where num>=null;
+-- sort select * from ti where num=null;
+-- sort select * from ti where null=num;
+-- sort select * from ti where num<>null;
+-- sort select * from t where price=null;
+-- sort select * from t where name=null;
+-- sort select * from ti where name=null;
+-- sort select * from t where birthday=null;
+-- sort select * from t where birthday<>null;
+-- sort select * from t where birthday>null;
+-- sort select * from ti where birthday=null;
+-- sort select * from t where id=null;
+-- sort select * from t where null=null;
+-- sort select * from t where null<>null;
+-- sort select * from t where 1=null;
+-- sort select * from t where null=1;
+-- sort select * from t where 'a'=null;
+-- sort select * from t where '2021-01-31'=null;
+-- sort select * from t where 1 is null;
+-- sort select * from t where 1 is not null;
+-- sort select * from t where 'a' is null;
+-- sort select * from t where 'a' is not null;
+-- sort select * from t where null is null;
+-- sort select * from t where null is not null;
+-- sort select * from t where '2021-01-31' is null;
+-- sort select * from t where '2021-01-31' is not null;
+
+-- echo 6. comparisons of two columns: a NULL on either side is never equal, not even to another NULL
+-- sort select * from t where num=price;
+-- sort select * from t where num<>price;
+-- sort select * from t where num<price;
+-- sort select * from t where num=id;
+-- sort select * from t where num<>id;
+-- sort select * from t where num>id;
+-- sort select * from t where price>id;
+-- sort select * from t where name=name;
+-- sort select * from t where num=num;
+-- sort select * from t where num<>num;
+
+-- echo 7. ordinary comparisons skip the NULL rows (with and without an index)
+-- sort select * from t where num=15;
+-- sort select * from ti where num=15;
+-- sort select * from t where num>12;
+-- sort select * from ti where num>12;
+-- sort select * from t where num<=15;
+-- sort select * from ti where num<=15;
+-- sort select * from t where num<>15;
+-- sort select * from ti where num<>15;
+-- sort select * from t where num=0;
+-- sort select * from ti where num=0;
+-- sort select * from t where price>10;
+-- sort select * from t where price<=20;
+-- sort select * from t where name='ann';
+-- sort select * from ti where name='ann';
+-- sort select * from t where name<>'ann';
+-- sort select * from ti where name<>'ann';
+-- sort select * from t where name='';
+-- sort select * from t where birthday>'2015-01-01';
+-- sort select * from ti where birthday>'2015-01-01';
+-- sort select * from t where birthday='2021-01-31';
+-- sort select * from ti where birthday='2021-01-31';
+-- sort select * from t where birthday<>'2021-01-31';
+-- sort select * from ti where birthday<>'2021-01-31';
+
+-- echo 8. aggregates skip NULL; count(*) does not; a column of NULLs gives count 0 and NULL for the others
+select count(*) from t;
+select count(id) from t;
+select count(num) from t;
+select count(price) from t;
+select count(name) from t;
+select count(birthday) from t;
+select max(num) from t;
+select min(num) from t;
+select avg(num) from t;
+select max(price) from t;
+select min(price) from t;
+select avg(price) from t;
+select max(birthday) from t;
+select min(birthday) from t;
+select max(name) from t;
+select min(name) from t;
+select count(*), count(num), max(num), min(num), avg(num) from t;
+select count(num), count(price) from ti;
+select max(num), min(num), avg(num) from ti;
+select count(num) from t where id>1;
+select avg(num) from t where id>1;
+select max(num) from t where num is null;
+select count(*) from t where num is null;
+select count(num) from t where num is null;
+select min(num) from t where num is null;
+select avg(num) from t where num is null;
+select max(birthday) from t where birthday is null;
+select count(*) from t where 1=0;
+select max(num) from t where 1=0;
+create table allnull(id int not null, num int null, price float null, name char(4) null, birthday date null);
+insert into allnull values(1,null,null,null,null);
+insert into allnull values(2,null,null,null,null);
+select count(*) from allnull;
+select count(num) from allnull;
+select min(num) from allnull;
+select max(num) from allnull;
+select avg(num) from allnull;
+select count(price), avg(price), max(price), min(price) from allnull;
+select count(name), max(name), min(name) from allnull;
+select count(birthday), max(birthday), min(birthday) from allnull;
+create table nothing(id int not null, num int null);
+select count(*) from nothing;
+select count(num) from nothing;
+select max(num) from nothing;
+select min(num) from nothing;
+select avg(num) from nothing;
+
+-- echo 9. insert: several rows with NULL; a NULL in a not-null column fails the whole statement
+create table m(id int not null, num int null);
+insert into m values(1,1),(2,null),(3,3);
+insert into m values(4,4),(null,5);
+insert into m values(null,6),(7,7);
+insert into m values(8,8),(9,null),(10,10);
+insert into m values(11,null);
+-- sort select * from m;
+select count(*), count(num) from m;
+
+-- echo 10. update: set a nullable column to NULL and back, a not-null column to NULL fails and changes nothing
+update t set num=null where id=1;
+update ti set num=null where id=1;
+-- sort select * from t where id=1;
+-- sort select * from ti where id=1;
+-- sort select * from t where num is null;
+-- sort select * from ti where num is null;
+-- sort select * from ti where num=18;
+update t set num=18 where id=1;
+update ti set num=18 where id=1;
+-- sort select * from t where num=18;
+-- sort select * from ti where num=18;
+-- sort select * from t where num is null;
+update t set id=null where id=1;
+update ti set id=null where id=1;
+update t set id=null;
+-- sort select * from t where id=1;
+-- sort select * from t;
+update t set name=null where id=1;
+update ti set name=null where id=1;
+-- sort select * from t where id=1;
+-- sort select * from ti where name='ann';
+-- sort select * from ti where name is null;
+update t set name='ann' where id=1;
+update ti set name='ann' where id=1;
+-- sort select * from ti where name='ann';
+update t set birthday=null where id=4;
+update ti set birthday=null where id=4;
+-- sort select * from t where id=4;
+-- sort select * from ti where birthday='2021-01-31';
+-- sort select * from ti where birthday is null;
+update t set birthday='2021-01-31' where id=4;
+update ti set birthday='2021-01-31' where id=4;
+-- sort select * from ti where birthday='2021-01-31';
+update t set price=null where id=4;
+update t set price=30.0 where id=4;
+update t set num=7 where num is null;
+update ti set num=7 where num is null;
+-- sort select * from t;
+-- sort select * from ti where num=7;
+update t set num=null where num=7;
+update ti set num=null where num=7;
+-- sort select * from t;
+-- sort select * from ti where num is null;
+-- sort select * from ti where num=7;
+update t set num=null;
+update ti set num=null;
+select count(num) from t;
+select count(num) from ti;
+select count(*) from ti where num is null;
+update t set num=18 where id=1;
+update t set num=12 where id=3;
+update t set num=15 where id=4;
+update ti set num=18 where id=1;
+update ti set num=12 where id=3;
+update ti set num=15 where id=4;
+-- sort select * from t where num is not null;
+-- sort select * from ti where num is not null;
+-- sort select * from ti where num=12;
+update t set price=1.5 where id=2;
+update ti set price=1.5 where id=2;
+-- sort select * from t where id=2;
+-- sort select * from ti where id=2;
+
+-- echo 11. delete by a NULL condition, and the index stays consistent (deleting rows that have no index entry)
+delete from t where num is null;
+delete from ti where num is null;
+-- sort select * from t;
+-- sort select * from ti;
+-- sort select * from ti where num=18;
+-- sort select * from ti where num>0;
+-- sort select * from ti where name='ann';
+-- sort select * from ti where birthday is null;
+delete from t where birthday is null;
+delete from ti where birthday is null;
+-- sort select * from t;
+-- sort select * from ti where birthday='2021-01-31';
+delete from ti where name is null;
+-- sort select * from ti;
+delete from t where num=null;
+delete from ti where num<>null;
+select count(*) from t;
+select count(*) from ti;
+delete from t;
+delete from ti;
+select count(*) from t;
+select count(*), count(num) from ti;
+insert into ti values(1,1,1.5,'x','2020-01-01');
+insert into ti values(2,null,null,null,null);
+-- sort select * from ti where num=1;
+-- sort select * from ti where num is null;
+-- sort select * from ti;
+
+-- echo 12. an index built after the table already holds NULLs
+create table late(id int not null, num int null, name char(4) null);
+insert into late values(1,5,'a');
+insert into late values(2,null,null);
+insert into late values(3,5,'b');
+insert into late values(4,null,'c');
+insert into late values(5,6,null);
+create index late_num on late(num);
+create index late_name on late(name);
+-- sort select * from late where num=5;
+-- sort select * from late where num is null;
+-- sort select * from late where num>=5;
+-- sort select * from late where num<>5;
+-- sort select * from late where name='c';
+-- sort select * from late where name is null;
+-- sort select * from late where name<>'a';
+insert into late values(6,5,null);
+insert into late values(7,null,'a');
+-- sort select * from late where num=5;
+-- sort select * from late where name='a';
+update late set num=null where num=5;
+-- sort select * from late where num=5;
+-- sort select * from late where num is null;
+delete from late where name is null;
+-- sort select * from late;
+-- sort select * from late where num=6;
+
+-- echo 13. two tables: a NULL key never joins, and a NULL cell prints as NULL
+create table j1(id int not null, num int null, name char(4) null);
+create table j2(id int not null, num int null, name char(4) null);
+insert into j1 values(1,18,'a');
+insert into j1 values(2,null,'b');
+insert into j1 values(3,12,null);
+insert into j2 values(1,18,'a');
+insert into j2 values(2,null,null);
+insert into j2 values(3,13,'c');
+-- sort select * from j1,j2;
+-- sort select j1.num, j2.num, j1.name from j1,j2 where j1.num=j2.num;
+-- sort select j1.id, j2.id from j1,j2 where j1.num=j2.num;
+-- sort select j1.id, j2.id from j1,j2 where j1.num<>j2.num;
+-- sort select j1.id, j2.id from j1,j2 where j1.name=j2.name;
+-- sort select j1.id, j2.id from j1,j2 where j1.num is null;
+-- sort select j1.id, j2.id from j1,j2 where j1.num is null and j2.num is null;
+-- sort select j1.id, j2.id from j1,j2 where j1.num is not null and j2.name is null;
+-- sort select j1.id, j2.id from j1,j2 where j1.id=j2.id and j1.num is null;
+-- sort select j1.num from j1,j2;
+select count(*) from j1,j2;
+select count(j1.num), count(j2.num) from j1,j2;
+select max(j1.num), min(j2.num) from j1,j2;
+
+-- echo 14. a table dropped with nullable columns leaves nothing behind
+create table r(id int not null, num int null, name char(4) null);
+create index r_num on r(num);
+insert into r values(1,null,null);
+insert into r values(2,2,'b');
+drop table r;
+select * from r;
+create table r(id int not null, num int not null);
+create index r_num on r(num);
+insert into r values(1,1);
+insert into r values(1,null);
+insert into r values(2,2);
+-- sort select * from r;
+-- sort select * from r where num is null;
+-- sort select * from r where num=2;
+create table r2(id int not null, num int null);
+insert into r2 values(1,null);
+drop table r2;
+create table r2(id int not null, num int null, extra float null);
+select * from r2;
+insert into r2 values(1,null,null);
+-- sort select * from r2;
+
+-- echo 15. malformed use of NULL fails and the server carries on
+select * from t where num is 5;
+select * from t where num is;
+select * from t where num is not;
+select * from t where num is nul;
+select * from t where num = ;
+select * from t where is null;
+select * from t where num is null null;
+select * from t where num is not not null;
+select * from t where num not null;
+select * from t where num is null and;
+create table bad4(id int not);
+create table bad5(id int null, );
+insert into t values(1,null,null,null);
+insert into t values(null);
+insert into t values();
+insert into t values(1,2,3,4,5,6);
+update t set num=nul where id=1;
+update t set num= where id=1;
+select count(*) from t;
+select count(*) from ti;
+
+-- echo 16. the forms used in the task description: `address char nullable`, and a column that only says nullable (no type, char(4))
+create table d1 (id int not null, age int not null, address char nullable);
+insert into d1 values(1,1,null);
+insert into d1 values(2,2,'abc');
+select * from d1;
+select * from d1 where address is null;
+# deviation V5: SUCCESS
+create table d2 (id int not null, age int not null, address nullable);
+# deviation V5: SUCCESS
+insert into d2 values(1,1,null);
+# deviation V5: SUCCESS
+insert into d2 values(2,2,'abc');
+# deviation V5: skip
+select * from d2;
+# deviation V5: skip
+select * from d2 where address is null;
+
+-- echo 17. still alive
+select * from m where num is null;

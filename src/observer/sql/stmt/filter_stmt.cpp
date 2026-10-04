@@ -55,6 +55,20 @@ RC get_table_and_field(Db *db, Table *default_table, unordered_map<string, Table
 {
   if (common::is_blank(attr.relation_name.c_str())) {
     table = default_table;
+    if (nullptr == table && nullptr != tables) {
+      // 多表查询里不带表名的列：只有一张表有这一列才算数；几张表都有是歧义（MySQL: Column 'id' is ambiguous）。
+      // select 列表里同样的规则在 ExpressionBinder::bind_unbound_field_expression。
+      for (const auto &entry : *tables) {
+        if (nullptr == entry.second->table_meta().field(attr.attribute_name.c_str())) {
+          continue;
+        }
+        if (nullptr != table) {
+          LOG_WARN("column is ambiguous: %s", attr.attribute_name.c_str());
+          return RC::INVALID_ARGUMENT;
+        }
+        table = entry.second;
+      }
+    }
   } else if (nullptr != tables) {
     auto iter = tables->find(attr.relation_name);
     if (iter != tables->end()) {

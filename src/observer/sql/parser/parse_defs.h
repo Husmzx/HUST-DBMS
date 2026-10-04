@@ -110,8 +110,8 @@ struct CalcSqlNode
  */
 struct InsertSqlNode
 {
-  string        relation_name;  ///< Relation to insert into
-  vector<Value> values;         ///< 要插入的值
+  string                relation_name;  ///< Relation to insert into
+  vector<vector<Value>> rows;           ///< 要插入的行，每行是一组值；一条 insert 可以带多行
 };
 
 /**

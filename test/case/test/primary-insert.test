@@ -1,0 +1,116 @@
+-- echo 1. must-pass list: several rows in one insert, all or nothing
+create table t1(id int, v int);
+insert into t1 values(1,1),(2,2),(3,3);
+-- sort select * from t1;
+insert into t1 values(4,4),(5,'x');
+insert into t1 values(6,6),(7);
+insert into not_exist values(1,1),(2,2);
+-- sort select * from t1;
+select count(*) from t1;
+
+-- echo 2. a bad row anywhere in the list drops the whole statement: first, middle, last
+insert into t1 values(10,10),(11,11),(12,'a');
+insert into t1 values(20,'a'),(21,21),(22,22);
+insert into t1 values(30,30),(31,'a'),(32,32);
+insert into t1 values(40,40),(41),(42,42);
+insert into t1 values(50,50),(51,51,51);
+insert into t1 values(60),(61,61);
+insert into t1 values(70,70),(71,71),();
+insert into t1 values(80,80),(81,81),
+insert into t1 values(90,90)(91,91);
+insert into t1 values(100,100),,(101,101);
+insert into t1 values (110,110) , (111,111) ;
+-- sort select * from t1;
+select count(*) from t1;
+
+-- echo 3. one row still works, and so do spaces, capitals and many rows
+insert into t1 values(120,120);
+INSERT INTO t1 VALUES(121,121),(122,122);
+insert into t1 values ( 123 , 123 ) , ( 124 , 124 );
+insert into t1 values(130,130),(131,131),(132,132),(133,133),(134,134),(135,135),(136,136),(137,137),(138,138),(139,139),(140,140),(141,141),(142,142),(143,143),(144,144),(145,145),(146,146),(147,147),(148,148),(149,149);
+select count(*) from t1;
+select max(id), min(id), count(id) from t1;
+select * from t1 where id=125;
+select * from t1 where id>=140 and id<=142;
+
+-- echo 4. negative numbers in the rows
+create table n(id int, f float);
+insert into n values(-1,-1.5),(-2,-2.5);
+insert into n values(-3,-3.5),(4,4.5),(- 5,- 5.5);
+insert into n values(-6,-6.5),(-'a',1);
+insert into n values(-7,-7.5),(-,1);
+insert into n values(-8,-8.5),(9,--9.5);
+-- sort select * from n;
+
+-- echo 5. empty strings in several rows
+create table s(id int, a char(4), b char(4));
+insert into s values(1,'',''),(2,'x',''),(3,'','y');
+insert into s values(4,'',''),(5,'abcde','');
+-- sort select * from s;
+-- sort select * from s where a='';
+select count(*) from s where b='';
+
+-- echo 6. a string longer than the column fails the statement, in insert and in update alike (MySQL strict mode)
+insert into s values(10,'abcd','abcd');
+insert into s values(11,'abcde','x');
+insert into s values(12,'x','abcde');
+insert into s values(13,'ok','ok'),(14,'too long','ok');
+update s set a='abcde' where id=10;
+update s set b='toolong' where id=10;
+update s set a='abcd' where id=10;
+-- sort select * from s;
+
+-- echo 7. a column list is not supported, and an unknown column in it fails without leaving rows
+insert into t1(nope) values(1);
+insert into t1(nope) values(1),(2);
+insert into t1(id,nope) values(1,2);
+select count(*) from t1;
+
+-- echo 8. dates: an illegal date in any row fails the statement
+create table d(id int, dt date);
+insert into d values(1,'2021-01-01'),(2,'2021-02-28');
+insert into d values(3,'2021-03-01'),(4,'2021-02-30');
+insert into d values(5,'2021-13-01'),(6,'2021-03-01');
+insert into d values(7,'2020-02-29'),(8,'2021-02-29');
+insert into d values(9,'1970-01-01'),(10,'2038-01-19');
+-- sort select * from d;
+
+-- echo 9. several column types in one row list, with an int written for a float column
+create table m(id int, f float, c char(4), dt date);
+insert into m values(1,1.5,'a','2021-01-01'),(2,2,'b','2021-01-02'),(3,-3.25,'','2021-01-03');
+insert into m values(4,4.5,'d','2021-01-04'),(5,'x','e','2021-01-05');
+insert into m values(6,6.5,'f','2021-01-06'),(7,7.5,'g','not a date');
+-- sort select * from m;
+select count(*) from m;
+
+-- echo 10. the same on a table with an index: the index sees every inserted row and no row of a failed statement
+create table ti(id int, v int);
+create index i_id on ti(id);
+insert into ti values(1,1),(2,2),(3,3);
+insert into ti values(4,4),(5,'x'),(6,6);
+insert into ti values(7,7),(8);
+insert into ti values(9,9),(10,10);
+select * from ti where id=2;
+select * from ti where id=5;
+select * from ti where id=4;
+select * from ti where id=9;
+-- sort select * from ti where id>=1;
+-- sort select * from ti where id<>2;
+select count(*) from ti where id>0;
+create table tn(id int, v int);
+insert into tn values(1,1),(2,2),(3,3);
+insert into tn values(4,4),(5,'x'),(6,6);
+insert into tn values(7,7),(8);
+insert into tn values(9,9),(10,10);
+-- sort select * from tn;
+
+-- echo 11. after the failures everything still works: update, delete and one more insert
+update t1 set v=0 where id>=3 and id<=5;
+delete from t1 where id=2;
+insert into t1 values(200,200),(201,201);
+-- sort select * from t1 where id<=3;
+-- sort select * from t1 where id>=200;
+select count(*) from t1;
+
+-- echo 12. still alive
+select count(*) from t1;

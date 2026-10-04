@@ -1,0 +1,203 @@
+-- echo 1. must-pass: negative literals in insert, where, update and delete
+create table t(id int, f float);
+insert into t values(-5,-1.5);
+select * from t where id=-5;
+select * from t where id>-10;
+select * from t where f<-1;
+update t set id=-7 where id=-5;
+select * from t;
+delete from t where id=-7;
+select * from t;
+drop table t;
+
+-- echo 2. data for the next sections
+create table n(id int, f float);
+insert into n values(-5,-1.5);
+insert into n values(3,2.5);
+insert into n values(0,0.5);
+insert into n values(-2,-0.5);
+insert into n values(7,-3.25);
+select * from n;
+
+-- echo 3. every comparison operator with a negative literal on the right
+select * from n where id=-5;
+-- sort select * from n where id<>-5;
+-- sort select * from n where id<-2;
+-- sort select * from n where id<=-2;
+-- sort select * from n where id>-2;
+-- sort select * from n where id>=-2;
+select * from n where f=-1.5;
+-- sort select * from n where f<>-1.5;
+-- sort select * from n where f<-0.5;
+-- sort select * from n where f<=-0.5;
+-- sort select * from n where f>-0.5;
+-- sort select * from n where f>=-0.5;
+-- sort select * from n where id>=-5 and f<=-0.5;
+-- sort select * from n where id>-3 and id<4 and f<1.0;
+select count(*) from n where id=-100;
+select count(*) from n where id<-100;
+select count(*) from n where id>-100;
+
+-- echo 4. the literal on the left, and literals on both sides
+select * from n where -5=id;
+-- sort select * from n where -2<id;
+-- sort select * from n where -2>=id;
+select * from n where -1.5=f;
+-- sort select * from n where -0.5>f;
+select count(*) from n where -5=-5;
+select count(*) from n where -5>-6;
+select count(*) from n where -5<-6;
+select count(*) from n where -5=-6;
+select max(id) from n where -5<-6;
+select count(*) from n where -5<-6 and id=-5;
+select count(*) from n where id=-5 and -5<-6;
+
+-- echo 5. spaces after the sign and repeated signs, as MySQL reads them
+select * from n where id=- 5;
+select * from n where id=--5;
+select * from n where id=- -5;
+select * from n where id=-0;
+select * from n where id=0;
+select * from n where f=- 1.5;
+select * from n where f=--1.5;
+select * from n where f=-0.5;
+select * from n where id=3;
+select * from n where id=--3;
+create table z(id int, f float);
+insert into z values(-0,-0.0);
+insert into z values(1,0.0);
+select * from z;
+select * from z where f=-0.0;
+select * from z where f<=-0.0;
+select * from z where f<0;
+select * from z where -0.0=f;
+select min(f), max(f) from z;
+drop table z;
+
+-- echo 6. update and delete with negative literals
+update n set id=-7 where id=-5;
+-- sort select * from n;
+update n set f=-2.5 where id=-7;
+-- sort select * from n;
+update n set id=- 8 where id=-7;
+-- sort select * from n;
+update n set id=--9 where id=-8;
+-- sort select * from n;
+update n set id=-5 where id>-3 and id<8;
+-- sort select * from n;
+delete from n where id=-5;
+-- sort select * from n;
+delete from n where f<-3;
+-- sort select * from n;
+insert into n values(- 2,- 0.5);
+insert into n values(--4,1.0);
+insert into n values(-0,0.25);
+-- sort select * from n;
+delete from n where id>=-2;
+-- sort select * from n;
+
+-- echo 7. the ends of the int range
+insert into n values(-2147483648,-1.0);
+insert into n values(2147483647,1.0);
+-- sort select * from n;
+select * from n where id=-2147483648;
+select * from n where id=2147483647;
+select * from n where id<-2147483647;
+select max(id), min(id) from n;
+delete from n where id=-2147483648;
+delete from n where id=2147483647;
+-- sort select * from n;
+
+-- echo 8. subtraction is still subtraction
+delete from n where id>-100;
+insert into n values(5,2.5);
+insert into n values(-1,-2.5);
+select id-1 from n;
+select id - 1 from n;
+select id -1 from n;
+select id- 1, f-1 from n;
+select 1-1 from n;
+select id-1, id from n where id=-1;
+select max(id)-1 from n;
+select * from n where id=-1;
+select * from n where id>-1;
+
+-- echo 9. malformed signs fail, and the server keeps going
+insert into n values(-,1);
+insert into n values(-'a',1);
+insert into n values(3,-);
+select * from n where id=-;
+select * from n where id<>- ;
+update n set id=- where id=5;
+update n set id=-'a' where id=5;
+-- sort select * from n;
+select count(*) from n;
+
+-- echo 10. the same through an index
+create table ti(id int, f float);
+create index ti_id on ti(id);
+create index ti_f on ti(f);
+create table tn(id int, f float);
+insert into ti values(-10,-4.5);
+insert into ti values(-3,-1.5);
+insert into ti values(-3,2.0);
+insert into ti values(-1,-0.5);
+insert into ti values(0,0.5);
+insert into ti values(2,1.5);
+insert into tn values(-10,-4.5);
+insert into tn values(-3,-1.5);
+insert into tn values(-3,2.0);
+insert into tn values(-1,-0.5);
+insert into tn values(0,0.5);
+insert into tn values(2,1.5);
+-- sort select * from ti where id=-3;
+-- sort select * from tn where id=-3;
+-- sort select * from ti where id>-3;
+-- sort select * from tn where id>-3;
+-- sort select * from ti where id>=-3;
+-- sort select * from tn where id>=-3;
+-- sort select * from ti where id<-1;
+-- sort select * from tn where id<-1;
+-- sort select * from ti where id<=-1;
+-- sort select * from tn where id<=-1;
+-- sort select * from ti where id>=-10 and id<0;
+-- sort select * from tn where id>=-10 and id<0;
+-- sort select * from ti where id<>-3;
+-- sort select * from tn where id<>-3;
+-- sort select * from ti where -3=id;
+-- sort select * from ti where -3<id;
+-- sort select * from ti where f<-1.5;
+-- sort select * from tn where f<-1.5;
+-- sort select * from ti where f>=-1.5;
+-- sort select * from tn where f>=-1.5;
+-- sort select * from ti where f>-4.5 and f<0.5;
+-- sort select * from tn where f>-4.5 and f<0.5;
+select count(*) from ti where id=-3;
+select count(*) from ti where id=-100;
+select max(id), min(id) from ti;
+select max(f), min(f) from ti;
+select count(*) from ti where id>-3 and -3<-4;
+update ti set id=-7 where id=-3;
+update tn set id=-7 where id=-3;
+-- sort select * from ti where id=-7;
+-- sort select * from tn where id=-7;
+-- sort select * from ti where id=-3;
+-- sort select * from ti;
+update ti set f=-9.5 where id=-10;
+update tn set f=-9.5 where id=-10;
+-- sort select * from ti where f<-9;
+-- sort select * from tn where f<-9;
+delete from ti where id=-1;
+delete from tn where id=-1;
+-- sort select * from ti where id=-1;
+-- sort select * from ti;
+-- sort select * from tn;
+delete from ti where id<-5;
+delete from tn where id<-5;
+-- sort select * from ti;
+-- sort select * from tn;
+
+-- echo 11. the server is still fine
+select count(*) from n;
+select count(*) from ti;
+select * from ti where id=2;

@@ -22,7 +22,9 @@ using namespace common;
 
 Table *BinderContext::find_table(const char *table_name) const
 {
-  auto pred = [table_name](Table *table) { return 0 == strcasecmp(table_name, table->name()); };
+  // 表名限定符与 Db::find_table 一致，区分大小写（MySQL 在 Linux 上也是如此：from T 与 T.id 都找不到表 t）；
+  // 列名才不区分大小写。若这里不区分，select T.id from t 会成功而 where T.id=1 却失败，两条路径不一致。
+  auto pred = [table_name](Table *table) { return 0 == strcmp(table_name, table->name()); };
   auto iter = ranges::find_if(query_tables_, pred);
   if (iter == query_tables_.end()) {
     return nullptr;

@@ -56,15 +56,21 @@ RC SelectStmt::create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt)
       return RC::SCHEMA_TABLE_NOT_EXIST;
     }
 
+    // 同一张表在 from 里出现两次且没有别名（别名不支持），MySQL 报 Not unique table/alias
+    if (!table_map.insert({table_name, table}).second) {
+      LOG_WARN("table appears more than once in the from list. table_name=%s", table_name);
+      return RC::INVALID_ARGUMENT;
+    }
+
     binder_context.add_table(table);
     tables.push_back(table);
-    table_map.insert({table_name, table});
   }
 
-  // 未限定的 * 只能是选择列表的第一项：MySQL 对 `select id, *`、`select *, *` 报语法错误。
-  // t.* 不受此限，它在语法树里是字段名为 * 的 UnboundFieldExpr，不是 StarExpr。
+  // 不带表名的 * 只能是选择列表的第一项：MySQL 对 `select id, *`、`select *, *` 报语法错误。
+  // t.* 不受此限：它也是 StarExpr，但带着表名。
   for (size_t i = 1; i < select_sql.expressions.size(); i++) {
-    if (select_sql.expressions[i]->type() == ExprType::STAR) {
+    Expression *expression = select_sql.expressions[i].get();
+    if (expression->type() == ExprType::STAR && is_blank(static_cast<StarExpr *>(expression)->table_name())) {
       LOG_INFO("a bare '*' is only allowed as the first select item");
       return RC::INVALID_ARGUMENT;
     }

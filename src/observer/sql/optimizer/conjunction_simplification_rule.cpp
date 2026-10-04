@@ -51,24 +51,28 @@ RC ConjunctionSimplificationRule::rewrite(unique_ptr<Expression> &expr, bool &ch
 
     if (conjunction_expr->conjunction_type() == ConjunctionExpr::Type::AND) {
       if (constant_value == true) {
-        child_exprs.erase(iter);
+        iter        = child_exprs.erase(iter);
+        change_made = true;
       } else {
-        // always be false
-        unique_ptr<Expression> child_expr = std::move(child_exprs.front());
+        // always be false，整个表达式就是这个常量（不是第一个子表达式）
+        unique_ptr<Expression> child_expr = std::move(*iter);
         child_exprs.clear();
-        expr = std::move(child_expr);
+        expr        = std::move(child_expr);
+        change_made = true;
         return rc;
       }
     } else {
       // conjunction_type == OR
       if (constant_value == true) {
-        // always be true
-        unique_ptr<Expression> child_expr = std::move(child_exprs.front());
+        // always be true，整个表达式就是这个常量（不是第一个子表达式）
+        unique_ptr<Expression> child_expr = std::move(*iter);
         child_exprs.clear();
-        expr = std::move(child_expr);
+        expr        = std::move(child_expr);
+        change_made = true;
         return rc;
       } else {
-        child_exprs.erase(iter);
+        iter        = child_exprs.erase(iter);
+        change_made = true;
       }
     }
   }

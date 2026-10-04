@@ -1,0 +1,623 @@
+1. MUST-PASS: NEGATIVE LITERALS IN INSERT, WHERE, UPDATE AND DELETE
+create table t(id int, f float);
+SUCCESS
+insert into t values(-5,-1.5);
+SUCCESS
+select * from t where id=-5;
+id | f
+-5 | -1.5
+select * from t where id>-10;
+id | f
+-5 | -1.5
+select * from t where f<-1;
+id | f
+-5 | -1.5
+update t set id=-7 where id=-5;
+SUCCESS
+select * from t;
+id | f
+-7 | -1.5
+delete from t where id=-7;
+SUCCESS
+select * from t;
+id | f
+drop table t;
+SUCCESS
+
+2. DATA FOR THE NEXT SECTIONS
+create table n(id int, f float);
+SUCCESS
+insert into n values(-5,-1.5);
+SUCCESS
+insert into n values(3,2.5);
+SUCCESS
+insert into n values(0,0.5);
+SUCCESS
+insert into n values(-2,-0.5);
+SUCCESS
+insert into n values(7,-3.25);
+SUCCESS
+select * from n;
+id | f
+-5 | -1.5
+3 | 2.5
+0 | 0.5
+-2 | -0.5
+7 | -3.25
+
+3. EVERY COMPARISON OPERATOR WITH A NEGATIVE LITERAL ON THE RIGHT
+select * from n where id=-5;
+id | f
+-5 | -1.5
+select * from n where id<>-5;
+-2 | -0.5
+0 | 0.5
+3 | 2.5
+7 | -3.25
+id | f
+select * from n where id<-2;
+-5 | -1.5
+id | f
+select * from n where id<=-2;
+-2 | -0.5
+-5 | -1.5
+id | f
+select * from n where id>-2;
+0 | 0.5
+3 | 2.5
+7 | -3.25
+id | f
+select * from n where id>=-2;
+-2 | -0.5
+0 | 0.5
+3 | 2.5
+7 | -3.25
+id | f
+select * from n where f=-1.5;
+id | f
+-5 | -1.5
+select * from n where f<>-1.5;
+-2 | -0.5
+0 | 0.5
+3 | 2.5
+7 | -3.25
+id | f
+select * from n where f<-0.5;
+-5 | -1.5
+7 | -3.25
+id | f
+select * from n where f<=-0.5;
+-2 | -0.5
+-5 | -1.5
+7 | -3.25
+id | f
+select * from n where f>-0.5;
+0 | 0.5
+3 | 2.5
+id | f
+select * from n where f>=-0.5;
+-2 | -0.5
+0 | 0.5
+3 | 2.5
+id | f
+select * from n where id>=-5 and f<=-0.5;
+-2 | -0.5
+-5 | -1.5
+7 | -3.25
+id | f
+select * from n where id>-3 and id<4 and f<1.0;
+-2 | -0.5
+0 | 0.5
+id | f
+select count(*) from n where id=-100;
+count(*)
+0
+select count(*) from n where id<-100;
+count(*)
+0
+select count(*) from n where id>-100;
+count(*)
+5
+
+4. THE LITERAL ON THE LEFT, AND LITERALS ON BOTH SIDES
+select * from n where -5=id;
+id | f
+-5 | -1.5
+select * from n where -2<id;
+0 | 0.5
+3 | 2.5
+7 | -3.25
+id | f
+select * from n where -2>=id;
+-2 | -0.5
+-5 | -1.5
+id | f
+select * from n where -1.5=f;
+id | f
+-5 | -1.5
+select * from n where -0.5>f;
+-5 | -1.5
+7 | -3.25
+id | f
+select count(*) from n where -5=-5;
+count(*)
+5
+select count(*) from n where -5>-6;
+count(*)
+5
+select count(*) from n where -5<-6;
+count(*)
+0
+select count(*) from n where -5=-6;
+count(*)
+0
+select max(id) from n where -5<-6;
+max(id)
+NULL
+select count(*) from n where -5<-6 and id=-5;
+count(*)
+0
+select count(*) from n where id=-5 and -5<-6;
+count(*)
+0
+
+5. SPACES AFTER THE SIGN AND REPEATED SIGNS, AS MYSQL READS THEM
+select * from n where id=- 5;
+id | f
+-5 | -1.5
+select * from n where id=--5;
+id | f
+select * from n where id=- -5;
+id | f
+select * from n where id=-0;
+id | f
+0 | 0.5
+select * from n where id=0;
+id | f
+0 | 0.5
+select * from n where f=- 1.5;
+id | f
+-5 | -1.5
+select * from n where f=--1.5;
+id | f
+select * from n where f=-0.5;
+id | f
+-2 | -0.5
+select * from n where id=3;
+id | f
+3 | 2.5
+select * from n where id=--3;
+id | f
+3 | 2.5
+create table z(id int, f float);
+SUCCESS
+insert into z values(-0,-0.0);
+SUCCESS
+insert into z values(1,0.0);
+SUCCESS
+select * from z;
+id | f
+0 | 0
+1 | 0
+select * from z where f=-0.0;
+id | f
+0 | 0
+1 | 0
+select * from z where f<=-0.0;
+id | f
+0 | 0
+1 | 0
+select * from z where f<0;
+id | f
+select * from z where -0.0=f;
+id | f
+0 | 0
+1 | 0
+select min(f), max(f) from z;
+min(f) | max(f)
+0 | 0
+drop table z;
+SUCCESS
+
+6. UPDATE AND DELETE WITH NEGATIVE LITERALS
+update n set id=-7 where id=-5;
+SUCCESS
+select * from n;
+-2 | -0.5
+-7 | -1.5
+0 | 0.5
+3 | 2.5
+7 | -3.25
+id | f
+update n set f=-2.5 where id=-7;
+SUCCESS
+select * from n;
+-2 | -0.5
+-7 | -2.5
+0 | 0.5
+3 | 2.5
+7 | -3.25
+id | f
+update n set id=- 8 where id=-7;
+SUCCESS
+select * from n;
+-2 | -0.5
+-8 | -2.5
+0 | 0.5
+3 | 2.5
+7 | -3.25
+id | f
+update n set id=--9 where id=-8;
+SUCCESS
+select * from n;
+-2 | -0.5
+0 | 0.5
+3 | 2.5
+7 | -3.25
+9 | -2.5
+id | f
+update n set id=-5 where id>-3 and id<8;
+SUCCESS
+select * from n;
+-5 | -0.5
+-5 | -3.25
+-5 | 0.5
+-5 | 2.5
+9 | -2.5
+id | f
+delete from n where id=-5;
+SUCCESS
+select * from n;
+9 | -2.5
+id | f
+delete from n where f<-3;
+SUCCESS
+select * from n;
+9 | -2.5
+id | f
+insert into n values(- 2,- 0.5);
+SUCCESS
+insert into n values(--4,1.0);
+SUCCESS
+insert into n values(-0,0.25);
+SUCCESS
+select * from n;
+-2 | -0.5
+0 | 0.25
+4 | 1
+9 | -2.5
+id | f
+delete from n where id>=-2;
+SUCCESS
+select * from n;
+id | f
+
+7. THE ENDS OF THE INT RANGE
+insert into n values(-2147483648,-1.0);
+SUCCESS
+insert into n values(2147483647,1.0);
+SUCCESS
+select * from n;
+-2147483648 | -1
+2147483647 | 1
+id | f
+select * from n where id=-2147483648;
+id | f
+-2147483648 | -1
+select * from n where id=2147483647;
+id | f
+2147483647 | 1
+select * from n where id<-2147483647;
+id | f
+-2147483648 | -1
+select max(id), min(id) from n;
+max(id) | min(id)
+2147483647 | -2147483648
+delete from n where id=-2147483648;
+SUCCESS
+delete from n where id=2147483647;
+SUCCESS
+select * from n;
+id | f
+
+8. SUBTRACTION IS STILL SUBTRACTION
+delete from n where id>-100;
+SUCCESS
+insert into n values(5,2.5);
+SUCCESS
+insert into n values(-1,-2.5);
+SUCCESS
+select id-1 from n;
+id-1
+4
+-2
+select id - 1 from n;
+id - 1
+4
+-2
+select id -1 from n;
+id -1
+4
+-2
+select id- 1, f-1 from n;
+id- 1 | f-1
+4 | 1.5
+-2 | -3.5
+select 1-1 from n;
+1-1
+0
+0
+select id-1, id from n where id=-1;
+id-1 | id
+-2 | -1
+select max(id)-1 from n;
+max(id)-1
+4
+select * from n where id=-1;
+id | f
+-1 | -2.5
+select * from n where id>-1;
+id | f
+5 | 2.5
+
+9. MALFORMED SIGNS FAIL, AND THE SERVER KEEPS GOING
+insert into n values(-,1);
+FAILURE
+insert into n values(-'a',1);
+FAILURE
+insert into n values(3,-);
+FAILURE
+select * from n where id=-;
+FAILURE
+select * from n where id<>- ;
+FAILURE
+update n set id=- where id=5;
+FAILURE
+update n set id=-'a' where id=5;
+FAILURE
+select * from n;
+-1 | -2.5
+5 | 2.5
+id | f
+select count(*) from n;
+count(*)
+2
+
+10. THE SAME THROUGH AN INDEX
+create table ti(id int, f float);
+SUCCESS
+create index ti_id on ti(id);
+SUCCESS
+create index ti_f on ti(f);
+SUCCESS
+create table tn(id int, f float);
+SUCCESS
+insert into ti values(-10,-4.5);
+SUCCESS
+insert into ti values(-3,-1.5);
+SUCCESS
+insert into ti values(-3,2.0);
+SUCCESS
+insert into ti values(-1,-0.5);
+SUCCESS
+insert into ti values(0,0.5);
+SUCCESS
+insert into ti values(2,1.5);
+SUCCESS
+insert into tn values(-10,-4.5);
+SUCCESS
+insert into tn values(-3,-1.5);
+SUCCESS
+insert into tn values(-3,2.0);
+SUCCESS
+insert into tn values(-1,-0.5);
+SUCCESS
+insert into tn values(0,0.5);
+SUCCESS
+insert into tn values(2,1.5);
+SUCCESS
+select * from ti where id=-3;
+-3 | -1.5
+-3 | 2
+id | f
+select * from tn where id=-3;
+-3 | -1.5
+-3 | 2
+id | f
+select * from ti where id>-3;
+-1 | -0.5
+0 | 0.5
+2 | 1.5
+id | f
+select * from tn where id>-3;
+-1 | -0.5
+0 | 0.5
+2 | 1.5
+id | f
+select * from ti where id>=-3;
+-1 | -0.5
+-3 | -1.5
+-3 | 2
+0 | 0.5
+2 | 1.5
+id | f
+select * from tn where id>=-3;
+-1 | -0.5
+-3 | -1.5
+-3 | 2
+0 | 0.5
+2 | 1.5
+id | f
+select * from ti where id<-1;
+-10 | -4.5
+-3 | -1.5
+-3 | 2
+id | f
+select * from tn where id<-1;
+-10 | -4.5
+-3 | -1.5
+-3 | 2
+id | f
+select * from ti where id<=-1;
+-1 | -0.5
+-10 | -4.5
+-3 | -1.5
+-3 | 2
+id | f
+select * from tn where id<=-1;
+-1 | -0.5
+-10 | -4.5
+-3 | -1.5
+-3 | 2
+id | f
+select * from ti where id>=-10 and id<0;
+-1 | -0.5
+-10 | -4.5
+-3 | -1.5
+-3 | 2
+id | f
+select * from tn where id>=-10 and id<0;
+-1 | -0.5
+-10 | -4.5
+-3 | -1.5
+-3 | 2
+id | f
+select * from ti where id<>-3;
+-1 | -0.5
+-10 | -4.5
+0 | 0.5
+2 | 1.5
+id | f
+select * from tn where id<>-3;
+-1 | -0.5
+-10 | -4.5
+0 | 0.5
+2 | 1.5
+id | f
+select * from ti where -3=id;
+-3 | -1.5
+-3 | 2
+id | f
+select * from ti where -3<id;
+-1 | -0.5
+0 | 0.5
+2 | 1.5
+id | f
+select * from ti where f<-1.5;
+-10 | -4.5
+id | f
+select * from tn where f<-1.5;
+-10 | -4.5
+id | f
+select * from ti where f>=-1.5;
+-1 | -0.5
+-3 | -1.5
+-3 | 2
+0 | 0.5
+2 | 1.5
+id | f
+select * from tn where f>=-1.5;
+-1 | -0.5
+-3 | -1.5
+-3 | 2
+0 | 0.5
+2 | 1.5
+id | f
+select * from ti where f>-4.5 and f<0.5;
+-1 | -0.5
+-3 | -1.5
+id | f
+select * from tn where f>-4.5 and f<0.5;
+-1 | -0.5
+-3 | -1.5
+id | f
+select count(*) from ti where id=-3;
+count(*)
+2
+select count(*) from ti where id=-100;
+count(*)
+0
+select max(id), min(id) from ti;
+max(id) | min(id)
+2 | -10
+select max(f), min(f) from ti;
+max(f) | min(f)
+2 | -4.5
+select count(*) from ti where id>-3 and -3<-4;
+count(*)
+0
+update ti set id=-7 where id=-3;
+SUCCESS
+update tn set id=-7 where id=-3;
+SUCCESS
+select * from ti where id=-7;
+-7 | -1.5
+-7 | 2
+id | f
+select * from tn where id=-7;
+-7 | -1.5
+-7 | 2
+id | f
+select * from ti where id=-3;
+id | f
+select * from ti;
+-1 | -0.5
+-10 | -4.5
+-7 | -1.5
+-7 | 2
+0 | 0.5
+2 | 1.5
+id | f
+update ti set f=-9.5 where id=-10;
+SUCCESS
+update tn set f=-9.5 where id=-10;
+SUCCESS
+select * from ti where f<-9;
+-10 | -9.5
+id | f
+select * from tn where f<-9;
+-10 | -9.5
+id | f
+delete from ti where id=-1;
+SUCCESS
+delete from tn where id=-1;
+SUCCESS
+select * from ti where id=-1;
+id | f
+select * from ti;
+-10 | -9.5
+-7 | -1.5
+-7 | 2
+0 | 0.5
+2 | 1.5
+id | f
+select * from tn;
+-10 | -9.5
+-7 | -1.5
+-7 | 2
+0 | 0.5
+2 | 1.5
+id | f
+delete from ti where id<-5;
+SUCCESS
+delete from tn where id<-5;
+SUCCESS
+select * from ti;
+0 | 0.5
+2 | 1.5
+id | f
+select * from tn;
+0 | 0.5
+2 | 1.5
+id | f
+
+11. THE SERVER IS STILL FINE
+select count(*) from n;
+count(*)
+2
+select count(*) from ti;
+count(*)
+2
+select * from ti where id=2;
+id | f
+2 | 1.5

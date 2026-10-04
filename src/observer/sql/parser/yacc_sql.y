@@ -162,6 +162,7 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
 %type <number>              type
 %type <condition>           condition
 %type <value>               value
+%type <value>               unsigned_value
 %type <number>              number
 %type <cstring>             relation
 %type <comp>                comp_op
@@ -435,6 +436,28 @@ value_list:
     }
     ;
 value:
+    unsigned_value {
+      $$ = $1;
+    }
+    | '-' value {
+      // 带负号的字面量，用在 insert / update / where 里。词法里的数字没有符号（否则 1-1 会被切成 1 和 -1），
+      // 所以负号在这里处理；可以叠加（--5 等于 5，与 MySQL 一致），只能用于数字。
+      // 表达式（select 列表、calc）里的负号是 expression 规则里的 UMINUS，用的是 unsigned_value，两者不会冲突。
+      Value *v = $2;
+      if (v->attr_type() == AttrType::INTS) {
+        v->set_int((int)(0u - (unsigned)v->get_int()));  // 无符号运算，-2147483648 不会溢出
+      } else if (v->attr_type() == AttrType::FLOATS) {
+        float negated = -v->get_float();
+        v->set_float(negated == 0.0f ? 0.0f : negated);  // MySQL 的 -0.0 是 DECIMAL，没有负零
+      } else {
+        delete v;  // YYERROR 不会销毁出错规则的右侧符号，这里自己释放
+        yyerror(&@$, sql_string, sql_result, scanner, "the minus sign can only be applied to numbers");
+        YYERROR;
+      }
+      $$ = v;
+    }
+    ;
+unsigned_value:
     NUMBER {
       $$ = new Value((int)$1);
       @$ = @1;
@@ -557,7 +580,7 @@ expression:
     | '*' {
       $$ = new StarExpr();
     }
-    | value {
+    | unsigned_value {
       $$ = new ValueExpr(*$1);
       $$->set_name(token_name(sql_string, &@$));
       delete $1;

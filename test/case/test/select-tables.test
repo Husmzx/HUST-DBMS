@@ -15,12 +15,17 @@ select t1.id from t1;
 select t1.id, t1.age from t1;
 select t1.* from t1;
 select *, t1.* from t1;
+select t1.*, id from t1;
+select id, t1.* from t1;
+select t1.*, age from t1;
 select * from t1 where t1.id=1;
 -- sort select * from t2,t1;
 -- sort select t2.name, t1.age from t1,t2;
 -- sort select t2.id, t1.id from t1,t2 where t1.id=t2.id;
 
 -- echo 3. star mixed with columns: a table star expands in table order, the rest follows the order written
+-- sort select t1.* from t1,t2;
+-- sort select t2.* from t1,t2;
 -- sort select t1.*, t2.id from t1,t2;
 -- sort select t2.id, t1.* from t1,t2;
 -- sort select t1.*, t2.* from t1,t2;

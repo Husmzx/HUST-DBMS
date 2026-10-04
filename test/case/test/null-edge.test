@@ -196,6 +196,24 @@ select max(num) from nothing;
 select min(num) from nothing;
 select avg(num) from nothing;
 
+-- echo 8b. arithmetic with NULL gives NULL, never a number (a NULL used to be read as 0)
+-- sort select num+1 from t;
+-- sort select num-1 from t;
+-- sort select num*2 from t;
+-- sort select 1+num from t;
+-- sort select id+num from t;
+-- sort select num+num from t;
+-- sort select num+price from t;
+-- sort select 1+null from t;
+-- sort select null+1 from t;
+-- sort select null*null from t;
+-- sort select price*2 from t;
+select count(*) from t where 1=1;
+calc 1+null;
+calc null*2;
+calc null-null;
+calc 1+2;
+
 -- echo 9. insert: several rows with NULL; a NULL in a not-null column fails the whole statement
 create table m(id int not null, num int null);
 insert into m values(1,1),(2,null),(3,3);

@@ -50,7 +50,19 @@ RC PredicateRewriteRule::rewrite(unique_ptr<LogicalOperator> &oper, bool &change
       oper->add_child(std::move(grand_child_oper));
     }
   } else {
-    child_opers.clear();
+    // 恒为false时，子树不会产生任何行，只有"没有子节点就等于输入为空"的算子才能把它整个去掉：
+    // 物理计划生成里 project / delete / update 是这样处理的，而 group by 等要求恰好一个子节点
+    // （去掉后物理计划生成会断言失败）。这些算子保留 Predicate，让它在运行时把所有行过滤掉。
+    switch (oper->type()) {
+      case LogicalOperatorType::PROJECTION:
+      case LogicalOperatorType::DELETE:
+      case LogicalOperatorType::UPDATE: {
+        child_opers.clear();
+      } break;
+      default: {
+        return RC::SUCCESS;  // 什么都没改，不能报 change_made，否则重写循环不会结束
+      }
+    }
   }
 
   change_made = true;

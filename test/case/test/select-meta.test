@@ -1,0 +1,162 @@
+-- echo 1. must-pass list: unknown tables and columns must fail, and the server carries on
+create table t(id int, age int);
+insert into t values(1,10);
+insert into t values(2,20);
+insert into t values(3,30);
+select * from t where name='a';
+select address from t where id=1;
+select * from t_1000;
+select * from t where not_exists_col=1;
+select * from t;
+
+-- echo 2. unknown tables
+select id from t_1000;
+select count(*) from t_1000;
+select * from t_1000 where 1=0;
+select * from t_1000 where id=1;
+select * from t, t9;
+select * from t9, t;
+select t9.id from t;
+select * from T;
+select * from t.t;
+select * from t;
+
+-- echo 3. unknown columns in the select list
+select nope, id from t;
+select id, nope from t;
+select t.xx from t;
+select t.nope from t where t.id=1;
+select count(nope) from t;
+select max(nope) from t;
+select id*nope from t;
+select *, nope from t;
+select *, age, name from t;
+select * from t;
+
+-- echo 4. unknown columns in where, either side, in any position
+select * from t where a=b;
+select * from t where id=name;
+select * from t where 1=name;
+select * from t where name=name;
+select * from t where name=1 and id=1;
+select * from t where id=1 and name='a';
+select * from t where name='a' and id=1;
+select * from t where id=1 and nope=2 and age=3;
+select * from t where t.id=t.nope;
+select * from t where t2.id=1;
+select count(*) from t where nope=1;
+select * from t;
+
+-- echo 5. a constant condition must not hide an unknown column
+select * from t where 1=1 and nope=1;
+select * from t where nope=1 and 1=0;
+select * from t where 1=0 and nope=1;
+select nope from t where 1=0;
+select count(*) from t where 1=0 and nope=1;
+select count(nope) from t where 1=0;
+select * from t where 1=1;
+
+-- echo 6. the hidden system columns are not columns
+select __trx_xid_begin from t;
+select * from t where __trx_xid_begin=1;
+select count(__trx_xid_begin) from t;
+select * from t where __trx_xid_end=1;
+select *, __trx_xid_begin from t;
+select * from t;
+
+-- echo 7. the table qualifier is the table name as written in from: case-sensitive, unlike column names
+select t.id from t;
+select t.ID from t;
+select t.id, t.age from t;
+select t.id from t where t.id=1 and t.age=10;
+select ID from t where T.id=1;
+select T.id from t;
+select count(T.id) from t;
+select max(T.age) from t;
+select T.id, age from t;
+select id, T.age from t;
+select id from t where T.id=1;
+select id from t where id=1 and T.age=10;
+select t.id from t where T.age=10;
+select * from t where T.id=T.age;
+delete from t where T.id=1;
+update t set age=1 where T.id=1;
+select * from t;
+
+-- echo 8. the bare star is only allowed as the first select item
+-- sort select *, id from t;
+-- sort select *, age from t;
+-- sort select *, t.age from t;
+-- sort select *, id*2 from t;
+select count(*) from t;
+select count(*)+1 from t;
+select id*2 from t;
+select id, * from t;
+select *, * from t;
+select *,*,* from t;
+select *, id, * from t;
+select (*) from t;
+select (*), id from t;
+select *+1 from t;
+select 1+* from t;
+select -* from t;
+select * * 2 from t;
+select 2 * * from t;
+select id * * from t;
+select * from t where id=*;
+select * from t where *=1;
+select * from t;
+
+-- echo 9. malformed statements fail without disturbing the server
+select *, from t;
+select * from;
+select from t;
+select t. from t;
+select .id from t;
+select t..id from t;
+select a.b.c from t;
+select * from t,;
+select * from ,t;
+select * from t where id=;
+select * from t;
+
+-- echo 10. the same checks on an indexed column: the index path must validate the other conditions too
+create table ti(id int, age int);
+create index i_id on ti(id);
+insert into ti values(1,10);
+insert into ti values(2,20);
+select * from ti where id=1;
+select * from ti where id=1 and nope=1;
+select * from ti where nope=1 and id=1;
+select * from ti where id=nope;
+select * from ti where id>1 and name='a';
+select * from ti where 1=0 and nope=1;
+select T.id from ti;
+select ti.id from ti where id=1;
+select * from ti;
+
+-- echo 11. update, delete, insert and ddl on unknown tables and columns
+update t set nope=1 where id=1;
+update t9 set id=1;
+update t set id=1 where nope=1;
+update t set id=1 where t9.id=1;
+delete from t9;
+delete from t where nope=1;
+delete from t where t9.id=1;
+insert into t9 values(1,2);
+insert into t values(1);
+insert into t values(1,2,3);
+insert into t values('a','b');
+drop table t9;
+create index i1 on t9(id);
+create index i1 on t(nope);
+create index i1 on t(id);
+create index i1 on t(age);
+create table t(id int);
+desc t9;
+show index from t9;
+select * from t;
+select * from ti;
+
+-- echo 12. still alive
+select count(*) from t;

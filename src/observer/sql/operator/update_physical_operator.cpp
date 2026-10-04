@@ -69,7 +69,10 @@ RC UpdatePhysicalOperator::open(Trx *trx)
     }
 
     // 新值和旧值相同，这一行不用动
-    if (0 == memcmp(old_record.data() + field_->offset(), new_record.data() + field_->offset(), field_->len())) {
+    // （可空字段的 NULL 标志在数据前面 1 个字节，也要一起比较，否则 0 和 NULL 会被当成没变）
+    const int cmp_start = field_->offset() - (field_->nullable() ? 1 : 0);
+    const int cmp_len   = field_->len() + (field_->nullable() ? 1 : 0);
+    if (0 == memcmp(old_record.data() + cmp_start, new_record.data() + cmp_start, cmp_len)) {
       continue;
     }
 

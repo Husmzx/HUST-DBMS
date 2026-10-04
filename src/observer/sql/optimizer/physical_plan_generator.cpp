@@ -164,6 +164,11 @@ RC PhysicalPlanGenerator::create_plan(TableGetLogicalOperator &table_get_oper, u
       if (field_expr == nullptr) {
         continue;
       }
+      // 和 NULL 比较永远为假，而且 NULL 不在索引里；不走索引，让谓词把行全部过滤掉
+      if (value_expr->get_value().is_null()) {
+        value_expr = nullptr;
+        continue;
+      }
 
       const Field &field = field_expr->field();
       index              = table->find_index_by_field(field.field_name());

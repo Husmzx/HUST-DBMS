@@ -141,9 +141,23 @@ ComparisonExpr::~ComparisonExpr() {}
 
 RC ComparisonExpr::compare_value(const Value &left, const Value &right, bool &result) const
 {
-  RC  rc         = RC::SUCCESS;
+  RC rc  = RC::SUCCESS;
+  result = false;
+
+  // is [not] null 只看左边；其它比较只要有一边是 NULL，结果就是 FALSE（含 NULL=NULL、NULL<>NULL，见 00-通用.md V4）
+  if (comp_ == IS_NULL) {
+    result = left.is_null();
+    return rc;
+  }
+  if (comp_ == IS_NOT_NULL) {
+    result = !left.is_null();
+    return rc;
+  }
+  if (left.is_null() || right.is_null()) {
+    return rc;
+  }
+
   int cmp_result = left.compare(right);
-  result         = false;
   switch (comp_) {
     case EQUAL_TO: {
       result = (0 == cmp_result);
@@ -361,6 +375,13 @@ RC ArithmeticExpr::calc_value(const Value &left_value, const Value &right_value,
 
   const AttrType target_type = value_type();
   value.set_type(target_type);
+
+  // 有一个操作数是 NULL，结果就是 NULL。不判断的话 NULL 的数据区是 0，会被悄悄当成 0 参与运算。
+  // （取负只有左操作数，右边是个没用到的空值）
+  if (left_value.is_null() || (arithmetic_type_ != Type::NEGATIVE && right_value.is_null())) {
+    value.set_null();
+    return rc;
+  }
 
   switch (arithmetic_type_) {
     case Type::ADD: {

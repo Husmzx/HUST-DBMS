@@ -51,6 +51,8 @@ enum CompOp
   LESS_THAN,    ///< "<"
   GREAT_EQUAL,  ///< ">="
   GREAT_THAN,   ///< ">"
+  IS_NULL,      ///< "is null"，只看左边；右边是个占位的 NULL
+  IS_NOT_NULL,  ///< "is not null"
   NO_OP
 };
 
@@ -146,6 +148,7 @@ struct AttrInfoSqlNode
   AttrType type;    ///< Type of attribute
   string   name;    ///< Attribute name
   size_t   length;  ///< Length of attribute
+  bool     nullable = false;  ///< 是否允许为 NULL。与 MySQL 不同，默认不允许（00-通用.md V5）
 };
 
 /**

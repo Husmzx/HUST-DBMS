@@ -17,6 +17,9 @@ See the Mulan PSL v2 for more details. */
 
 RC SumAggregator::accumulate(const Value &value)
 {
+  if (value.is_null()) {
+    return RC::SUCCESS;  // 聚合跳过 NULL
+  }
   if (value_.attr_type() == AttrType::UNDEFINED) {
     value_ = value;
     return RC::SUCCESS;
@@ -37,6 +40,9 @@ RC SumAggregator::evaluate(Value& result)
 
 RC CountAggregator::accumulate(const Value &value)
 {
+  if (value.is_null()) {
+    return RC::SUCCESS;  // count(col) 不数 NULL；count(*) 的参数是常量 1，不受影响
+  }
   ++count_;
   return RC::SUCCESS;
 }
@@ -49,6 +55,9 @@ RC CountAggregator::evaluate(Value &result)
 
 RC AvgAggregator::accumulate(const Value &value)
 {
+  if (value.is_null()) {
+    return RC::SUCCESS;  // NULL 不进分子也不进分母
+  }
   if (value.attr_type() == AttrType::INTS) {
     sum_ += value.get_int();
   } else if (value.attr_type() == AttrType::FLOATS) {
@@ -73,6 +82,9 @@ RC AvgAggregator::evaluate(Value &result)
 
 RC MaxAggregator::accumulate(const Value &value)
 {
+  if (value.is_null()) {
+    return RC::SUCCESS;
+  }
   if (!has_value_ || value.compare(value_) > 0) {
     value_     = value;
     has_value_ = true;
@@ -88,6 +100,9 @@ RC MaxAggregator::evaluate(Value &result)
 
 RC MinAggregator::accumulate(const Value &value)
 {
+  if (value.is_null()) {
+    return RC::SUCCESS;
+  }
   if (!has_value_ || value.compare(value_) < 0) {
     value_     = value;
     has_value_ = true;

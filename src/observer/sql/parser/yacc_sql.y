@@ -118,6 +118,10 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
         LE
         GE
         NE
+        NOT
+        NULL_T
+        NULLABLE
+        IS
 
 /** union 中定义各种数据类型，真实生成的代码也是union类型，所以不能有非POD类型的数据 **/
 %union {
@@ -168,6 +172,8 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
 %type <number>              number
 %type <cstring>             relation
 %type <comp>                comp_op
+%type <comp>                null_test
+%type <number>              nullable_spec
 %type <rel_attr>            rel_attr
 %type <attr_infos>          attr_def_list
 %type <attr_info>           attr_def
@@ -363,20 +369,37 @@ attr_def_list:
     ;
     
 attr_def:
-    ID type LBRACE number RBRACE 
+    ID type LBRACE number RBRACE nullable_spec
     {
       $$ = new AttrInfoSqlNode;
       $$->type = (AttrType)$2;
       $$->name = $1;
       $$->length = $4;
+      $$->nullable = $6 != 0;
     }
-    | ID type
+    | ID type nullable_spec
     {
       $$ = new AttrInfoSqlNode;
       $$->type = (AttrType)$2;
       $$->name = $1;
       $$->length = 4;
+      $$->nullable = $3 != 0;
     }
+    | ID NULLABLE
+    {
+      // 题目文档里的示例 `address nullable` 没有写类型，按 char 处理（char 不带长度时长度是 4，见 00-通用.md V9）
+      $$ = new AttrInfoSqlNode;
+      $$->type = AttrType::CHARS;
+      $$->name = $1;
+      $$->length = 4;
+      $$->nullable = true;
+    }
+    ;
+nullable_spec:
+    /* empty */ { $$ = 0; }      // 默认不可空，与 MySQL 不同（00-通用.md V5）
+    | NULLABLE  { $$ = 1; }
+    | NULL_T    { $$ = 1; }
+    | NOT NULL_T { $$ = 0; }
     ;
 number:
     NUMBER {$$ = $1;}
@@ -487,6 +510,9 @@ unsigned_value:
       char *tmp = common::substr($1,1,strlen($1)-2);
       $$ = new Value(tmp);
       free(tmp);
+    }
+    |NULL_T {
+      $$ = new Value(Value::null_value());
     }
     ;
 storage_format:
@@ -732,6 +758,33 @@ condition:
       delete $1;
       delete $3;
     }
+    | rel_attr IS null_test
+    {
+      $$ = new ConditionSqlNode;
+      $$->left_is_attr = 1;
+      $$->left_attr = *$1;
+      $$->right_is_attr = 0;
+      $$->right_value = Value::null_value();  // 占位，is [not] null 只看左边
+      $$->comp = $3;
+
+      delete $1;
+    }
+    | value IS null_test
+    {
+      $$ = new ConditionSqlNode;
+      $$->left_is_attr = 0;
+      $$->left_value = *$1;
+      $$->right_is_attr = 0;
+      $$->right_value = Value::null_value();
+      $$->comp = $3;
+
+      delete $1;
+    }
+    ;
+
+null_test:
+      NULL_T     { $$ = IS_NULL; }
+    | NOT NULL_T { $$ = IS_NOT_NULL; }
     ;
 
 comp_op:

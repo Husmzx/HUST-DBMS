@@ -174,7 +174,14 @@ RC LogicalPlanGenerator::create_plan(FilterStmt *filter_stmt, unique_ptr<Logical
                                      ? static_cast<Expression *>(new FieldExpr(filter_obj_right.field))
                                      : static_cast<Expression *>(new ValueExpr(filter_obj_right.value)));
 
-    if (left->value_type() != right->value_type()) {
+    // NULL 没有类型，不做隐式转换；is [not] null 只看左边的值是不是 NULL，两边类型不用一致
+    auto is_null_literal = [](const unique_ptr<Expression> &expr) {
+      return expr->type() == ExprType::VALUE && static_cast<ValueExpr *>(expr.get())->get_value().is_null();
+    };
+    const bool skip_cast = filter_unit->comp() == IS_NULL || filter_unit->comp() == IS_NOT_NULL ||
+                           is_null_literal(left) || is_null_literal(right);
+
+    if (!skip_cast && left->value_type() != right->value_type()) {
       auto left_to_right_cost = implicit_cast_cost(left->value_type(), right->value_type());
       auto right_to_left_cost = implicit_cast_cost(right->value_type(), left->value_type());
       if (left_to_right_cost <= right_to_left_cost && left_to_right_cost != INT32_MAX) {

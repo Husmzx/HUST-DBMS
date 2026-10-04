@@ -30,10 +30,12 @@ class FieldMeta
 {
 public:
   FieldMeta();
-  FieldMeta(const char *name, AttrType attr_type, int attr_offset, int attr_len, bool visible, int field_id);
+  FieldMeta(const char *name, AttrType attr_type, int attr_offset, int attr_len, bool visible, int field_id,
+      bool nullable = false);
   ~FieldMeta() = default;
 
-  RC init(const char *name, AttrType attr_type, int attr_offset, int attr_len, bool visible, int field_id);
+  RC init(const char *name, AttrType attr_type, int attr_offset, int attr_len, bool visible, int field_id,
+      bool nullable = false);
 
 public:
   const char *name() const;
@@ -42,6 +44,19 @@ public:
   int         len() const;
   bool        visible() const;
   int         field_id() const;
+  bool        nullable() const;
+
+  /**
+   * 可空字段在记录里比数据多占 1 个字节，紧挨在数据前面（offset() - 1），非 0 表示这个字段是 NULL。
+   * 不可空字段没有这个字节，这两个函数什么也不做。
+   */
+  bool is_null_in(const char *record) const { return nullable_ && record[attr_offset_ - 1] != 0; }
+  void set_null_in(char *record, bool is_null) const
+  {
+    if (nullable_) {
+      record[attr_offset_ - 1] = is_null ? 1 : 0;
+    }
+  }
 
 public:
   void desc(ostream &os) const;
@@ -57,4 +72,5 @@ protected:
   int      attr_len_;
   bool     visible_;
   int      field_id_;
+  bool     nullable_ = false;
 };

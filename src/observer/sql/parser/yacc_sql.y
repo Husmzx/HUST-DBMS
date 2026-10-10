@@ -50,6 +50,18 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
   return expr;
 }
 
+// `(select ...) op a` 等价于 `a 翻转(op) (select ...)`：子查询统一放比较的右边，后面只处理一种形状
+CompOp flip_comp_op(CompOp comp)
+{
+  switch (comp) {
+    case LESS_THAN: return GREAT_THAN;
+    case GREAT_THAN: return LESS_THAN;
+    case LESS_EQUAL: return GREAT_EQUAL;
+    case GREAT_EQUAL: return LESS_EQUAL;
+    default: return comp;  // = 和 <> 两边可以互换
+  }
+}
+
 %}
 
 %define api.pure full
@@ -122,6 +134,7 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
         GE
         NE
         NOT
+        IN
         NULL_T
         NULLABLE
         IS
@@ -920,6 +933,59 @@ condition:
       $$->comp = $3;
 
       delete $1;
+    }
+    // 子查询：where a in (select ...) / not in / a op (select ...) / (select ...) op a
+    | rel_attr IN LBRACE select_stmt RBRACE
+    {
+      $$ = new ConditionSqlNode;
+      $$->left_is_attr  = 1;
+      $$->left_attr     = *$1;
+      $$->right_is_attr = 0;
+      $$->comp          = EQUAL_TO;
+      $$->is_in         = true;
+      $$->sub_query     = make_shared<SelectSqlNode>(std::move($4->selection));
+
+      delete $1;
+      delete $4;
+    }
+    | rel_attr NOT IN LBRACE select_stmt RBRACE
+    {
+      $$ = new ConditionSqlNode;
+      $$->left_is_attr  = 1;
+      $$->left_attr     = *$1;
+      $$->right_is_attr = 0;
+      $$->comp          = NOT_EQUAL;
+      $$->is_in         = true;
+      $$->sub_query     = make_shared<SelectSqlNode>(std::move($5->selection));
+
+      delete $1;
+      delete $5;
+    }
+    | rel_attr comp_op LBRACE select_stmt RBRACE
+    {
+      $$ = new ConditionSqlNode;
+      $$->left_is_attr       = 1;
+      $$->left_attr          = *$1;
+      $$->right_is_attr      = 0;
+      $$->right_is_sub_query = true;
+      $$->comp               = $2;
+      $$->sub_query          = make_shared<SelectSqlNode>(std::move($4->selection));
+
+      delete $1;
+      delete $4;
+    }
+    | LBRACE select_stmt RBRACE comp_op rel_attr
+    {
+      $$ = new ConditionSqlNode;
+      $$->left_is_attr      = 1;
+      $$->left_attr         = *$5;
+      $$->right_is_attr     = 0;
+      $$->right_is_sub_query = true;
+      $$->comp              = flip_comp_op($4);
+      $$->sub_query         = make_shared<SelectSqlNode>(std::move($2->selection));
+
+      delete $2;
+      delete $5;
     }
     ;
 

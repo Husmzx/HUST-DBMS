@@ -63,11 +63,20 @@ public:
   void                    set_sub_query_expr(unique_ptr<Expression> expr) { sub_query_expr_ = std::move(expr); }
   unique_ptr<Expression> &sub_query_expr() { return sub_query_expr_; }
 
+  /// `expression comp_op expression` 的两个操作数（常量、列、算术表达式、括号里的子查询），
+  /// 绑定时建好。非空时逻辑计划生成器用它，不再看 left_/right_。
+  void                    set_left_expr(unique_ptr<Expression> expr) { left_expr_ = std::move(expr); }
+  void                    set_right_expr(unique_ptr<Expression> expr) { right_expr_ = std::move(expr); }
+  unique_ptr<Expression> &left_expr() { return left_expr_; }
+  unique_ptr<Expression> &right_expr() { return right_expr_; }
+
 private:
   CompOp                 comp_ = NO_OP;
   FilterObj              left_;
   FilterObj              right_;
-  unique_ptr<Expression> sub_query_expr_;  ///< in/not in 时它就是整个谓词；否则是右边的操作数
+  unique_ptr<Expression> sub_query_expr_;  ///< in/not in 时它就是整个谓词
+  unique_ptr<Expression> left_expr_;       ///< 表达式操作数（新路径）
+  unique_ptr<Expression> right_expr_;
 };
 
 /**

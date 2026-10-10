@@ -13,6 +13,7 @@ See the Mulan PSL v2 for more details. */
 //
 
 #include "sql/stmt/filter_stmt.h"
+#include "sql/parser/expression_binder.h"
 #include "sql/stmt/select_stmt.h"
 #include "common/lang/string.h"
 #include "common/log/log.h"
@@ -136,6 +137,56 @@ static RC create_sub_query_expression(Db *db, Table *default_table, unordered_ma
   return rc;
 }
 
+/**
+ * @brief 条件两边都是表达式时，把解析期的语法树绑定成可执行的表达式
+ * @details 列绑成 FieldExpr（不带表名的列在唯一表里找，多张表都有就是歧义），算术表达式递归绑定，
+ * 括号子查询绑成 SubQueryExpr。规则与 select 列表的绑定一致（ExpressionBinder）。
+ */
+static RC bind_operand_expressions(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
+    const ConditionSqlNode &condition, FilterUnit *filter_unit)
+{
+  BinderContext binder_context;
+  binder_context.set_db(db);
+  if (default_table != nullptr) {
+    binder_context.add_table(default_table);
+  }
+  if (tables != nullptr) {
+    for (auto &entry : *tables) {
+      // delete/update 把同一张表既当 default_table 又放进表 map，别加两遍：加两遍不带表名的列会被当成歧义
+      if (entry.second != default_table) {
+        binder_context.add_table(entry.second);
+      }
+    }
+  }
+
+  ExpressionBinder binder(binder_context);
+  for (int side = 0; side < 2; side++) {
+    const shared_ptr<Expression> &operand = (side == 0) ? condition.left_operand : condition.right_operand;
+    if (operand == nullptr) {
+      continue;
+    }
+
+    unique_ptr<Expression>         expr(operand->copy());
+    vector<unique_ptr<Expression>> bound_expressions;
+    RC                             rc = binder.bind_expression(expr, bound_expressions);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("failed to bind the operand of the condition. rc=%s", strrc(rc));
+      return rc;
+    }
+    if (bound_expressions.size() != 1) {
+      LOG_WARN("invalid number of the bound operand expressions: %d", static_cast<int>(bound_expressions.size()));
+      return RC::INVALID_ARGUMENT;
+    }
+
+    if (side == 0) {
+      filter_unit->set_left_expr(std::move(bound_expressions[0]));
+    } else {
+      filter_unit->set_right_expr(std::move(bound_expressions[0]));
+    }
+  }
+  return RC::SUCCESS;
+}
+
 RC FilterStmt::create_filter_unit(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
     const ConditionSqlNode &condition, FilterUnit *&filter_unit)
 {
@@ -148,6 +199,20 @@ RC FilterStmt::create_filter_unit(Db *db, Table *default_table, unordered_map<st
   }
 
   filter_unit = new FilterUnit;
+
+  // 比较的两个操作数都是表达式（文法里的 expression comp_op expression）：1 = 5/4、col1-2 > 0、
+  // a > (select ...) 都走这里。绑定要用 db 与表上下文，所以放在这一层。
+  if (condition.left_operand != nullptr || condition.right_operand != nullptr) {
+    rc = bind_operand_expressions(db, default_table, tables, condition, filter_unit);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("failed to bind the operands of the condition. rc=%s", strrc(rc));
+      delete filter_unit;
+      filter_unit = nullptr;
+      return rc;
+    }
+    filter_unit->set_comp(comp);
+    return RC::SUCCESS;
+  }
 
   // 带子查询的条件：子查询在这里（有 db）解析并包成表达式；其它绑定照旧
   if (condition.sub_query != nullptr) {

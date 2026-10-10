@@ -93,6 +93,15 @@ static RC execute_sub_queries(Expression *expr, Session *session)
       rc = execute_sub_queries(static_cast<CastExpr *>(expr)->child().get(), session);
     } break;
 
+    case ExprType::ARITHMETIC: {
+      // 表达式里也可能有子查询，比如 where (a + (select max(b) from t2)) > 1
+      auto *arithmetic_expr = static_cast<ArithmeticExpr *>(expr);
+      rc                    = execute_sub_queries(arithmetic_expr->left().get(), session);
+      if (OB_SUCC(rc) && arithmetic_expr->right() != nullptr) {
+        rc = execute_sub_queries(arithmetic_expr->right().get(), session);
+      }
+    } break;
+
     default: break;
   }
   return rc;

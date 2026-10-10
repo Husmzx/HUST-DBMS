@@ -16,6 +16,8 @@ See the Mulan PSL v2 for more details. */
 
 #include "sql/expr/expression.h"
 
+class Db;
+
 class BinderContext
 {
 public:
@@ -28,8 +30,13 @@ public:
 
   const vector<Table *> &query_tables() const { return query_tables_; }
 
+  /// 绑子查询要用 db（子查询里的表要从库里找）。不是所有绑定上下文都需要，所以默认是空的。
+  void set_db(Db *db) { db_ = db; }
+  Db  *db() const { return db_; }
+
 private:
   vector<Table *> query_tables_;
+  Db             *db_ = nullptr;
 };
 
 /**
@@ -59,6 +66,8 @@ private:
       unique_ptr<Expression> &arithmetic_expr, vector<unique_ptr<Expression>> &bound_expressions);
   RC bind_aggregate_expression(
       unique_ptr<Expression> &aggregate_expr, vector<unique_ptr<Expression>> &bound_expressions);
+  RC bind_unbound_sub_query_expression(
+      unique_ptr<Expression> &sub_query_expr, vector<unique_ptr<Expression>> &bound_expressions);
 
 private:
   BinderContext &context_;

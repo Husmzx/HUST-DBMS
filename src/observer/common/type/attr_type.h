@@ -23,6 +23,7 @@ enum class AttrType
   VECTORS,   ///< 向量类型
   BOOLEANS,  ///< boolean类型，当前不是由parser解析出来的，是程序内部使用的
   DATES,     ///< 日期类型，用 YYYYMMDD 形式的整数存储（4字节）
+  TEXTS,     ///< 文本类型，固定 4096 字节，超长截断（见 00-通用.md V3）
   MAXTYPE,   ///< 请在 UNDEFINED 与 MAXTYPE 之间增加新类型
 };
 

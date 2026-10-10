@@ -101,6 +101,8 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
         AND
         SET
         ON
+        INNER
+        JOIN
         LOAD
         DATA
         INFILE
@@ -146,6 +148,8 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
   vector<RelAttrSqlNode> *                   rel_attr_list;
   vector<string> *                           relation_list;
   vector<string> *                           key_list;
+  JoinSqlNode *                              join_clause;
+  vector<JoinSqlNode> *                      join_clause_list;
   char *                                     cstring;
   int                                        number;
   float                                      floats;
@@ -165,6 +169,8 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
 // %destructor { delete $$; } <rel_attr_list>
 %destructor { delete $$; } <relation_list>
 %destructor { delete $$; } <key_list>
+%destructor { delete $$; } <join_clause>
+%destructor { delete $$; } <join_clause_list>
 
 %token <number> NUMBER
 %token <floats> FLOAT
@@ -191,11 +197,15 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
 %type <order_by_list>        order_item_list
 %type <order_by_item>        order_item
 %type <condition_list>      where
+%type <condition_list>      on_clause
 %type <condition_list>      condition_list
 %type <cstring>             storage_format
 %type <key_list>            primary_key
 %type <key_list>            attr_list
 %type <relation_list>       rel_list
+%type <join_clause_list>    from_clause
+%type <join_clause_list>    join_clause_list
+%type <join_clause>         join_clause
 %type <expression>          expression
 %type <expression>          aggregate_expression
 %type <expression_list>     expression_list
@@ -581,7 +591,7 @@ update_stmt:      /*  update 语句的语法解析树*/
     }
     ;
 select_stmt:        /*  select 语句的语法解析树*/
-    SELECT expression_list FROM rel_list where group_by order_by
+    SELECT expression_list FROM from_clause where group_by order_by
     {
       $$ = new ParsedSqlNode(SCF_SELECT);
       if ($2 != nullptr) {
@@ -589,13 +599,21 @@ select_stmt:        /*  select 语句的语法解析树*/
         delete $2;
       }
 
+      // from 子句里的表按 from/join 书写顺序依次加入；join 的 on 条件并进 conditions（内连接下等价于 where）
       if ($4 != nullptr) {
-        $$->selection.relations.swap(*$4);
+        for (JoinSqlNode &item : *$4) {
+          $$->selection.relations.push_back(item.relation_name);
+          for (ConditionSqlNode &condition : item.conditions) {
+            $$->selection.conditions.push_back(condition);
+          }
+        }
         delete $4;
       }
 
       if ($5 != nullptr) {
-        $$->selection.conditions.swap(*$5);
+        for (ConditionSqlNode &condition : *$5) {
+          $$->selection.conditions.push_back(condition);
+        }
         delete $5;
       }
 
@@ -720,6 +738,92 @@ rel_list:
       }
 
       $$->insert($$->begin(), $1);
+    }
+    ;
+
+// from 子句：逗号列表，后面可选地跟一串 join。每一项都是 (表名, on 条件) 的形式，
+// 逗号列表里的表 on 条件为空。join 的 on 条件内连接下等价于 where，交给 select_stmt 并进 conditions。
+from_clause:
+    rel_list {
+      $$ = new vector<JoinSqlNode>();
+      if ($1 != nullptr) {
+        for (string &name : *$1) {
+          JoinSqlNode item;
+          item.relation_name = name;
+          $$->emplace_back(std::move(item));
+        }
+        delete $1;
+      }
+    }
+    | rel_list join_clause_list {
+      $$ = new vector<JoinSqlNode>();
+      if ($1 != nullptr) {
+        for (string &name : *$1) {
+          JoinSqlNode item;
+          item.relation_name = name;
+          $$->emplace_back(std::move(item));
+        }
+        delete $1;
+      }
+      if ($2 != nullptr) {
+        for (JoinSqlNode &item : *$2) {
+          $$->emplace_back(std::move(item));
+        }
+        delete $2;
+      }
+    }
+    ;
+
+join_clause_list:
+    join_clause {
+      $$ = new vector<JoinSqlNode>();
+      if ($1 != nullptr) {
+        $$->emplace_back(std::move(*$1));
+        delete $1;
+      }
+    }
+    | join_clause_list join_clause {
+      $$ = $1;
+      if ($$ == nullptr) {
+        $$ = new vector<JoinSqlNode>();
+      }
+      if ($2 != nullptr) {
+        $$->emplace_back(std::move(*$2));
+        delete $2;
+      }
+    }
+    ;
+
+join_clause:
+    INNER JOIN relation on_clause {
+      $$ = new JoinSqlNode;
+      if ($3 != nullptr) {
+        $$->relation_name = $3;
+      }
+      if ($4 != nullptr) {
+        $$->conditions.swap(*$4);
+        delete $4;
+      }
+    }
+    | JOIN relation on_clause {
+      $$ = new JoinSqlNode;
+      if ($2 != nullptr) {
+        $$->relation_name = $2;
+      }
+      if ($3 != nullptr) {
+        $$->conditions.swap(*$3);
+        delete $3;
+      }
+    }
+    ;
+
+// ON 子句可省略：`t1 inner join t2` 等价于笛卡尔积（与 MySQL 一致）
+on_clause:
+    /* empty */ {
+      $$ = nullptr;
+    }
+    | ON condition_list {
+      $$ = $2;
     }
     ;
 

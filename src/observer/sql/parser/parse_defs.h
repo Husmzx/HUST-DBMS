@@ -78,6 +78,18 @@ struct ConditionSqlNode
 };
 
 /**
+ * @brief 描述 from 子句里的一项：一个表名，以及（如果这一项来自 `[inner] join ... on`）它的 on 条件
+ * @ingroup SQLParser
+ * @details 逗号列表里的表没有 on 条件；内连接（inner join）的 on 条件对于本项目的内连接等价于 where
+ * 条件，所以解析后会把它们并入 SelectSqlNode 的 conditions。
+ */
+struct JoinSqlNode
+{
+  string                   relation_name;  ///< 表名
+  vector<ConditionSqlNode> conditions;     ///< on 条件（逗号列表里的表为空）
+};
+
+/**
  * @brief 描述一个select语句
  * @ingroup SQLParser
  * @details 一个正常的select语句描述起来比这个要复杂很多，这里做了简化。

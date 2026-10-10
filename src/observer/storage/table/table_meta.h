@@ -58,6 +58,13 @@ public:
 
   const IndexMeta *index(const char *name) const;
   const IndexMeta *find_index_by_field(const char *field) const;
+  /**
+   * @brief 按"索引列前缀"找可用索引
+   * @param fields  查询等值条件里出现的字段名（顺序无关）
+   * @param[out] matched  该索引有多少列前缀落在 fields 里
+   * @return 列前缀匹配最长的索引；没有匹配返回 nullptr
+   */
+  const IndexMeta *find_index_by_fields(const vector<string> &fields, int &matched) const;
   const IndexMeta *index(int i) const;
   int              index_num() const;
 

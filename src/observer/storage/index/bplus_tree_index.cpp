@@ -19,60 +19,99 @@ See the Mulan PSL v2 for more details. */
 
 BplusTreeIndex::~BplusTreeIndex() noexcept { close(); }
 
-RC BplusTreeIndex::create(Table *table, const char *file_name, const IndexMeta &index_meta, const FieldMeta &field_meta)
+void BplusTreeIndex::make_user_key(const char *record, char *key) const
+{
+  int offset = 0;
+  for (const FieldMeta &field_meta : field_metas_) {
+    if (field_meta.is_null_in(record)) {
+      memset(key + offset, 0, field_meta.len());
+    } else {
+      memcpy(key + offset, record + field_meta.offset(), field_meta.len());
+    }
+    offset += field_meta.len();
+  }
+}
+
+bool BplusTreeIndex::should_skip_null(const char *record) const
+{
+  // 唯一索引：含 NULL 的行不索引，这样可空列上的唯一索引允许有多个 NULL，与 MySQL 一致。
+  // 非唯一索引：NULL 也编进索引（NULL 的那几列在键里填 0），否则按索引前缀查会漏掉这样的行
+  if (!index_meta_.unique()) {
+    return false;
+  }
+
+  for (const FieldMeta &field_meta : field_metas_) {
+    if (field_meta.is_null_in(record)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static vector<IndexKeyColumn> to_key_columns(const vector<FieldMeta> &field_metas)
+{
+  vector<IndexKeyColumn> columns;
+  columns.reserve(field_metas.size());
+  for (const FieldMeta &field_meta : field_metas) {
+    columns.push_back(IndexKeyColumn{field_meta.type(), field_meta.len()});
+  }
+  return columns;
+}
+
+RC BplusTreeIndex::create(
+    Table *table, const char *file_name, const IndexMeta &index_meta, const vector<FieldMeta> &field_metas)
 {
   if (inited_) {
-    LOG_WARN("Failed to create index due to the index has been created before. file_name:%s, index:%s, field:%s",
-        file_name, index_meta.name(), index_meta.field());
+    LOG_WARN("Failed to create index due to the index has been created before. file_name:%s, index:%s",
+        file_name, index_meta.name());
     return RC::RECORD_OPENNED;
   }
 
-  Index::init(index_meta, field_meta);
+  Index::init(index_meta, field_metas);
 
   BufferPoolManager &bpm = table->db()->buffer_pool_manager();
-  RC rc = index_handler_.create(table->db()->log_handler(), bpm, file_name, field_meta.type(), field_meta.len());
+  RC rc = index_handler_.create(table->db()->log_handler(), bpm, file_name, to_key_columns(field_metas));
   if (RC::SUCCESS != rc) {
-    LOG_WARN("Failed to create index_handler, file_name:%s, index:%s, field:%s, rc:%s",
-        file_name, index_meta.name(), index_meta.field(), strrc(rc));
+    LOG_WARN("Failed to create index_handler, file_name:%s, index:%s, rc:%s",
+        file_name, index_meta.name(), strrc(rc));
     return rc;
   }
 
   inited_ = true;
   table_  = table;
-  LOG_INFO("Successfully create index, file_name:%s, index:%s, field:%s",
-    file_name, index_meta.name(), index_meta.field());
+  LOG_INFO("Successfully create index, file_name:%s, index:%s", file_name, index_meta.name());
   return RC::SUCCESS;
 }
 
-RC BplusTreeIndex::open(Table *table, const char *file_name, const IndexMeta &index_meta, const FieldMeta &field_meta)
+RC BplusTreeIndex::open(
+    Table *table, const char *file_name, const IndexMeta &index_meta, const vector<FieldMeta> &field_metas)
 {
   if (inited_) {
-    LOG_WARN("Failed to open index due to the index has been initedd before. file_name:%s, index:%s, field:%s",
-        file_name, index_meta.name(), index_meta.field());
+    LOG_WARN("Failed to open index due to the index has been initedd before. file_name:%s, index:%s",
+        file_name, index_meta.name());
     return RC::RECORD_OPENNED;
   }
 
-  Index::init(index_meta, field_meta);
+  Index::init(index_meta, field_metas);
 
   BufferPoolManager &bpm = table->db()->buffer_pool_manager();
   RC rc = index_handler_.open(table->db()->log_handler(), bpm, file_name);
   if (RC::SUCCESS != rc) {
-    LOG_WARN("Failed to open index_handler, file_name:%s, index:%s, field:%s, rc:%s",
-        file_name, index_meta.name(), index_meta.field(), strrc(rc));
+    LOG_WARN("Failed to open index_handler, file_name:%s, index:%s, rc:%s",
+        file_name, index_meta.name(), strrc(rc));
     return rc;
   }
 
   inited_ = true;
   table_  = table;
-  LOG_INFO("Successfully open index, file_name:%s, index:%s, field:%s",
-    file_name, index_meta.name(), index_meta.field());
+  LOG_INFO("Successfully open index, file_name:%s, index:%s", file_name, index_meta.name());
   return RC::SUCCESS;
 }
 
 RC BplusTreeIndex::close()
 {
   if (inited_) {
-    LOG_INFO("Begin to close index, index:%s, field:%s", index_meta_.name(), index_meta_.field());
+    LOG_INFO("Begin to close index, index:%s", index_meta_.name());
     index_handler_.close();
     inited_ = false;
   }
@@ -82,25 +121,24 @@ RC BplusTreeIndex::close()
 
 RC BplusTreeIndex::insert_entry(const char *record, const RID *rid)
 {
-  // NULL 不进索引：NULL 与任何值比较都是 FALSE，索引只用来找等值；is [not] null 走谓词过滤。
-  // 这样可空列上的唯一索引也允许有多个 NULL，与 MySQL 一致
-  if (field_meta_.is_null_in(record)) {
+  if (should_skip_null(record)) {
     return RC::SUCCESS;
   }
 
-  const char *key = record + field_meta_.offset();
+  string key(key_attr_length_, '\0');
+  make_user_key(record, key.data());
+
   if (index_meta_.unique()) {
     // 唯一索引：已经有同样的键就拒绝。调用方（HeapTableEngine::insert_record）会撤销这一行已经写入的记录和其它索引项
-    // get_entry 对 char 键的约定是"C 字符串，key_len 是字符串长度"（BplusTreeScanner::fix_user_key 里有断言），
+    // get_entry 对单列 char 键的约定是"C 字符串，key_len 是字符串长度"（BplusTreeScanner::fix_user_key 里有断言），
     // 而记录里的 char 字段是定长字节、可能写满而没有结束符，不能直接把记录指针传进去：复制一份再按字符串长度查
-    const string key_copy(key, field_meta_.len());
-    int          key_len = field_meta_.len();
-    if (field_meta_.type() == AttrType::CHARS) {
-      key_len = static_cast<int>(strlen(key_copy.c_str()));
+    int key_len = key_attr_length_;
+    if (is_single_char_column()) {
+      key_len = static_cast<int>(strlen(key.c_str()));
     }
 
     list<RID> rids;
-    RC        rc = index_handler_.get_entry(key_copy.c_str(), key_len, rids);
+    RC        rc = index_handler_.get_entry(key.data(), key_len, rids);
     if (OB_FAIL(rc)) {
       return rc;
     }
@@ -109,15 +147,18 @@ RC BplusTreeIndex::insert_entry(const char *record, const RID *rid)
       return RC::RECORD_DUPLICATE_KEY;
     }
   }
-  return index_handler_.insert_entry(key, rid);
+  return index_handler_.insert_entry(key.data(), rid);
 }
 
 RC BplusTreeIndex::delete_entry(const char *record, const RID *rid)
 {
-  if (field_meta_.is_null_in(record)) {
-    return RC::SUCCESS;  // NULL 没有进过索引，见 insert_entry
+  if (should_skip_null(record)) {
+    return RC::SUCCESS;  // 这样的行没有进过索引，见 insert_entry
   }
-  return index_handler_.delete_entry(record + field_meta_.offset(), rid);
+
+  string key(key_attr_length_, '\0');
+  make_user_key(record, key.data());
+  return index_handler_.delete_entry(key.data(), rid);
 }
 
 IndexScanner *BplusTreeIndex::create_scanner(

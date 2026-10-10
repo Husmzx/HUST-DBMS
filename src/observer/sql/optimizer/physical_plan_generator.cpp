@@ -12,9 +12,16 @@ See the Mulan PSL v2 for more details. */
 // Created by Wangyunlai on 2022/12/14.
 //
 
+#include <algorithm>
+#include <cctype>
+#include <map>
+
 #include "common/log/log.h"
 #include "sql/expr/expression.h"
 #include "session/session.h"
+#include "storage/field/field_meta.h"
+#include "storage/index/index_meta.h"
+#include "storage/table/table_meta.h"
 #include "sql/operator/aggregate_vec_physical_operator.h"
 #include "sql/operator/calc_logical_operator.h"
 #include "sql/operator/calc_physical_operator.h"
@@ -132,74 +139,167 @@ RC PhysicalPlanGenerator::create_vec(LogicalOperator &logical_operator, unique_p
   return rc;
 }
 
+/// 字段名统一小写后比较：SQL 里的列名不区分大小写
+static string lower_case(const char *str)
+{
+  string result(str);
+  for (char &c : result) {
+    c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+  }
+  return result;
+}
+
+/**
+ * @brief 按索引列顺序，把各列的等值条件拼成索引的用户键
+ * @details 值先转成字段类型，再按字段长度补齐。字符串按实际长度抄、其余补 0，
+ * 这与记录里定长列的存法一致（见 Table::set_value_to_record），所以能和记录里建的键对上。
+ */
+static RC make_index_key(const TableMeta &table_meta, const IndexMeta &index_meta,
+    const map<string, const Value *> &equality_values, string &key)
+{
+  for (int i = 0; i < index_meta.field_num(); i++) {
+    const FieldMeta *field_meta = table_meta.field(index_meta.field(i));
+    if (nullptr == field_meta) {
+      return RC::SCHEMA_FIELD_MISSING;
+    }
+
+    auto iter = equality_values.find(lower_case(index_meta.field(i)));
+    if (iter == equality_values.end() || nullptr == iter->second) {
+      return RC::INVALID_ARGUMENT;
+    }
+
+    const Value &value = *iter->second;
+    Value        casted;
+    if (value.attr_type() != field_meta->type()) {
+      RC rc = Value::cast_to(value, field_meta->type(), casted);
+      if (OB_FAIL(rc)) {
+        return rc;
+      }
+    } else {
+      casted = value;
+    }
+
+    const size_t offset = key.size();
+    key.resize(offset + field_meta->len(), '\0');
+    const size_t copy_len = std::min(static_cast<size_t>(field_meta->len()), static_cast<size_t>(casted.length()));
+    memcpy(key.data() + offset, casted.data(), copy_len);
+  }
+  return RC::SUCCESS;
+}
+
 RC PhysicalPlanGenerator::create_plan(TableGetLogicalOperator &table_get_oper, unique_ptr<PhysicalOperator> &oper, Session* session)
 {
   vector<unique_ptr<Expression>> &predicates = table_get_oper.predicates();
   // 看看是否有可以用于索引查找的表达式
   Table *table = table_get_oper.table();
 
-  Index     *index      = nullptr;
-  ValueExpr *value_expr = nullptr;
+  // 收集等值条件：字段名（统一小写）-> 值。只有出现在等值条件里的列才能算索引的前缀。
+  // 不等于(<>)不能用等值的索引查找：它只取出等于该值的行，而这些行恰好都被 <> 的谓词过滤掉，结果就是空
+  map<string, const Value *> equality_values;
   for (auto &expr : predicates) {
-    if (expr->type() == ExprType::COMPARISON) {
-      auto comparison_expr = static_cast<ComparisonExpr *>(expr.get());
-      // 简单处理，就找等值查询。不等于(<>)不能用等值的索引查找：它会只取出等于该值的行，
-      // 而这些行恰好都被 <> 的谓词过滤掉，结果就是空
-      if (comparison_expr->comp() != EQUAL_TO) {
-        continue;
-      }
+    if (expr->type() != ExprType::COMPARISON) {
+      continue;
+    }
+    auto comparison_expr = static_cast<ComparisonExpr *>(expr.get());
+    if (comparison_expr->comp() != EQUAL_TO) {
+      continue;
+    }
 
-      unique_ptr<Expression> &left_expr  = comparison_expr->left();
-      unique_ptr<Expression> &right_expr = comparison_expr->right();
-      // 左右比较的一边最少是一个值
-      if (left_expr->type() != ExprType::VALUE && right_expr->type() != ExprType::VALUE) {
-        continue;
-      }
+    unique_ptr<Expression> &left_expr  = comparison_expr->left();
+    unique_ptr<Expression> &right_expr = comparison_expr->right();
+    // 左右比较的一边最少是一个值
+    if (left_expr->type() != ExprType::VALUE && right_expr->type() != ExprType::VALUE) {
+      continue;
+    }
 
-      FieldExpr *field_expr = nullptr;
-      if (left_expr->type() == ExprType::FIELD) {
-        ASSERT(right_expr->type() == ExprType::VALUE, "right expr should be a value expr while left is field expr");
-        field_expr = static_cast<FieldExpr *>(left_expr.get());
-        value_expr = static_cast<ValueExpr *>(right_expr.get());
-      } else if (right_expr->type() == ExprType::FIELD) {
-        ASSERT(left_expr->type() == ExprType::VALUE, "left expr should be a value expr while right is a field expr");
-        field_expr = static_cast<FieldExpr *>(right_expr.get());
-        value_expr = static_cast<ValueExpr *>(left_expr.get());
-      }
+    FieldExpr *field_expr = nullptr;
+    ValueExpr *value_expr = nullptr;
+    if (left_expr->type() == ExprType::FIELD) {
+      ASSERT(right_expr->type() == ExprType::VALUE, "right expr should be a value expr while left is field expr");
+      field_expr = static_cast<FieldExpr *>(left_expr.get());
+      value_expr = static_cast<ValueExpr *>(right_expr.get());
+    } else if (right_expr->type() == ExprType::FIELD) {
+      ASSERT(left_expr->type() == ExprType::VALUE, "left expr should be a value expr while right is a field expr");
+      field_expr = static_cast<FieldExpr *>(right_expr.get());
+      value_expr = static_cast<ValueExpr *>(left_expr.get());
+    }
 
-      if (field_expr == nullptr) {
-        continue;
-      }
-      // 和 NULL 比较永远为假，而且 NULL 不在索引里；不走索引，让谓词把行全部过滤掉
-      if (value_expr->get_value().is_null()) {
-        value_expr = nullptr;
-        continue;
-      }
+    if (field_expr == nullptr) {
+      continue;
+    }
+    // 和 NULL 比较永远为假；不走索引，让谓词把行全部过滤掉
+    if (value_expr->get_value().is_null()) {
+      continue;
+    }
 
-      const Field &field = field_expr->field();
-      index              = table->find_index_by_field(field.field_name());
-      if (nullptr != index) {
-        break;
-      }
+    const string field_name = lower_case(field_expr->field().field_name());
+    if (equality_values.find(field_name) == equality_values.end()) {
+      equality_values[field_name] = &value_expr->get_value();
     }
   }
 
-  if (index != nullptr) {
-    ASSERT(value_expr != nullptr, "got an index but value expr is null ?");
+  // 找一个列前缀全部落在等值条件里的索引。多列索引的键是各列拼接的，缺一列就构造不出完整的键，
+  // 所以要求索引的所有列都有等值条件；只用后几列（无前缀）一定不用这个索引
+  const IndexMeta *index_meta = nullptr;
+  int              prefix_len = 0;
+  if (!equality_values.empty()) {
+    vector<string> fields;
+    fields.reserve(equality_values.size());
+    for (const auto &entry : equality_values) {
+      fields.push_back(entry.first);
+    }
+    index_meta = table->table_meta().find_index_by_fields(fields, prefix_len);
+    if (index_meta != nullptr && prefix_len < index_meta->field_num()) {
+      // 前缀不足、构不出完整的键：退回全表扫描，结果与用索引一样
+      LOG_TRACE("index %s matches only %d of %d columns, skip it", index_meta->name(), prefix_len, index_meta->field_num());
+      index_meta = nullptr;
+    }
+  }
 
-    const Value               &value           = value_expr->get_value();
-    IndexScanPhysicalOperator *index_scan_oper = new IndexScanPhysicalOperator(table,
-        index,
-        table_get_oper.read_write_mode(),
-        &value,
-        true /*left_inclusive*/,
-        &value,
-        true /*right_inclusive*/);
+  Index *index = (index_meta != nullptr) ? table->find_index(index_meta->name()) : nullptr;
+  if (nullptr == index) {
+    index_meta = nullptr;
+  }
 
-    index_scan_oper->set_predicates(std::move(predicates));
-    oper = unique_ptr<PhysicalOperator>(index_scan_oper);
-    LOG_TRACE("use index scan");
-  } else {
+  if (index_meta != nullptr) {
+    IndexScanPhysicalOperator *index_scan_oper = nullptr;
+    if (index_meta->field_num() == 1) {
+      // 单列索引：直接把等值条件的值当键，保持原有行为
+      const Value &value = *equality_values[lower_case(index_meta->field(0))];
+      index_scan_oper    = new IndexScanPhysicalOperator(table,
+          index,
+          table_get_oper.read_write_mode(),
+          &value,
+          true /*left_inclusive*/,
+          &value,
+          true /*right_inclusive*/);
+    } else {
+      // 多列索引：按索引列顺序把各列的值拼成用户键
+      string key;
+      RC     rc = make_index_key(table->table_meta(), *index_meta, equality_values, key);
+      if (OB_FAIL(rc)) {
+        LOG_TRACE("failed to make index key for index %s, rc=%s. use table scan", index_meta->name(), strrc(rc));
+        index_meta = nullptr;
+      } else {
+        index_scan_oper = new IndexScanPhysicalOperator(table,
+            index,
+            table_get_oper.read_write_mode(),
+            key,
+            true /*left_inclusive*/,
+            key,
+            true /*right_inclusive*/);
+      }
+    }
+
+    if (index_scan_oper != nullptr) {
+      index_scan_oper->set_predicates(std::move(predicates));
+      oper = unique_ptr<PhysicalOperator>(index_scan_oper);
+      LOG_TRACE("use index scan");
+      return RC::SUCCESS;
+    }
+  }
+
+  {
     auto table_scan_oper = new TableScanPhysicalOperator(table, table_get_oper.read_write_mode());
     table_scan_oper->set_predicates(std::move(predicates));
     oper = unique_ptr<PhysicalOperator>(table_scan_oper);

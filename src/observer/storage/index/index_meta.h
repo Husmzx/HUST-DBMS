@@ -14,6 +14,8 @@ See the Mulan PSL v2 for more details. */
 
 #pragma once
 
+#include <vector>
+
 #include "common/sys/rc.h"
 #include "common/lang/string.h"
 
@@ -35,11 +37,19 @@ class IndexMeta
 public:
   IndexMeta() = default;
 
-  RC init(const char *name, const FieldMeta &field, bool unique = false);
+  /**
+   * @brief 初始化索引元数据
+   * @param fields 索引列的名字，顺序就是索引的列顺序；比较时按这个顺序逐列比
+   */
+  RC init(const char *name, const vector<string> &fields, bool unique = false);
 
 public:
   const char *name() const;
-  const char *field() const;
+  /// 索引列名，按索引列顺序
+  const vector<string> &fields() const { return fields_; }
+  int                   field_num() const { return static_cast<int>(fields_.size()); }
+  /// 第 i 列的名字（i 从 0 开始）
+  const char *field(int i) const { return fields_[i].c_str(); }
   bool        unique() const { return unique_; }
 
   void desc(ostream &os) const;
@@ -49,7 +59,7 @@ public:
   static RC from_json(const TableMeta &table, const Json::Value &json_value, IndexMeta &index);
 
 protected:
-  string name_;   // index's name
-  string field_;  // field's name
-  bool   unique_ = false;  // 唯一索引：同一个键最多一行（NULL 不进索引，所以不受限制）
+  string         name_;    // index's name
+  vector<string> fields_;  // field names，按索引列顺序
+  bool           unique_ = false;  // 唯一索引：同一个键最多一行（含 NULL 的行不进索引，所以不受限制）
 };

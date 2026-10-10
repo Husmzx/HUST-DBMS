@@ -87,6 +87,11 @@ struct ConditionSqlNode
   bool right_is_sub_query = false;  ///< 比较时右边是子查询（左边是 attr；`(select ..) op a` 已在文法里翻转）
   bool is_in              = false;  ///< IN / NOT IN（comp 记 EQUAL_TO / NOT_EQUAL），子查询在右边
   shared_ptr<SelectSqlNode> sub_query;  ///< 子查询的语法树；nullptr 表示没有子查询
+
+  /// 比较的两个操作数（`expression comp_op expression` 走这条路）。解析期它们还没绑定：
+  /// 列是 UnboundFieldExpr、括号子查询是 UnboundSubQueryExpr，绑定在 FilterStmt 里做。
+  shared_ptr<Expression> left_operand;
+  shared_ptr<Expression> right_operand;
 };
 
 /**

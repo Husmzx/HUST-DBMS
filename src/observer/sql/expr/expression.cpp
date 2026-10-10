@@ -356,8 +356,20 @@ bool ArithmeticExpr::equal(const Expression &other) const
     return false;
   }
   auto &other_arith_expr = static_cast<const ArithmeticExpr &>(other);
-  return arithmetic_type_ == other_arith_expr.arithmetic_type() && left_->equal(*other_arith_expr.left_) &&
-         right_->equal(*other_arith_expr.right_);
+  if (arithmetic_type_ != other_arith_expr.arithmetic_type()) {
+    return false;
+  }
+  // 取负只有左操作数（right_ 是空的）
+  if (left_ == nullptr || other_arith_expr.left_ == nullptr) {
+    return left_ == nullptr && other_arith_expr.left_ == nullptr;
+  }
+  if (!left_->equal(*other_arith_expr.left_)) {
+    return false;
+  }
+  if (right_ == nullptr || other_arith_expr.right_ == nullptr) {
+    return right_ == nullptr && other_arith_expr.right_ == nullptr;
+  }
+  return right_->equal(*other_arith_expr.right_);
 }
 AttrType ArithmeticExpr::value_type() const
 {
@@ -386,6 +398,18 @@ RC ArithmeticExpr::calc_value(const Value &left_value, const Value &right_value,
   if (left_value.is_null() || (arithmetic_type_ != Type::NEGATIVE && right_value.is_null())) {
     value.set_null();
     return rc;
+  }
+
+  // 除零：SQL 表达式按题面"运算出现异常按 NULL"、MySQL 也是 NULL。
+  // FloatType::divide 原来给的是 float 最大值（那时 miniob 还没有 NULL）；`calc` 语句保持那个老行为
+  // （basic.result 记的就是 float 最大值），只有绑定过的 SQL 表达式才打开这个开关。
+  if (arithmetic_type_ == Type::DIV && null_on_div_by_zero_ && !right_value.is_null()) {
+    const bool zero = (right_value.attr_type() == AttrType::INTS) ? (right_value.get_int() == 0)
+                                                                 : (right_value.get_float() == 0.0f);
+    if (zero) {
+      value.set_null();
+      return rc;
+    }
   }
 
   switch (arithmetic_type_) {
@@ -497,14 +521,16 @@ RC ArithmeticExpr::get_value(const Tuple &tuple, Value &value) const
     LOG_WARN("failed to get value of left expression. rc=%s", strrc(rc));
     return rc;
   }
-  rc = right_->get_value(tuple, right_value);
-  if (rc != RC::SUCCESS) {
-    LOG_WARN("failed to get value of right expression. rc=%s", strrc(rc));
-    return rc;
+  // 取负（NEGATIVE）没有右操作数
+  if (right_ != nullptr) {
+    rc = right_->get_value(tuple, right_value);
+    if (rc != RC::SUCCESS) {
+      LOG_WARN("failed to get value of right expression. rc=%s", strrc(rc));
+      return rc;
+    }
   }
   return calc_value(left_value, right_value, value);
 }
-
 RC ArithmeticExpr::get_column(Chunk &chunk, Column &column)
 {
   RC rc = RC::SUCCESS;
@@ -520,10 +546,13 @@ RC ArithmeticExpr::get_column(Chunk &chunk, Column &column)
     LOG_WARN("failed to get column of left expression. rc=%s", strrc(rc));
     return rc;
   }
-  rc = right_->get_column(chunk, right_column);
-  if (rc != RC::SUCCESS) {
-    LOG_WARN("failed to get column of right expression. rc=%s", strrc(rc));
-    return rc;
+  // 取负（NEGATIVE）没有右操作数
+  if (right_ != nullptr) {
+    rc = right_->get_column(chunk, right_column);
+    if (rc != RC::SUCCESS) {
+      LOG_WARN("failed to get column of right expression. rc=%s", strrc(rc));
+      return rc;
+    }
   }
   return calc_column(left_column, right_column, column);
 }
@@ -674,6 +703,9 @@ RC AggregateExpr::type_from_string(const char *type_str, AggregateExpr::Type &ty
 SubQueryExpr::SubQueryExpr(shared_ptr<SelectStmt> select_stmt, Mode mode, unique_ptr<Expression> left)
     : SubQueryExpr(std::move(select_stmt), mode, std::move(left), make_shared<Result>())
 {}
+
+// SelectSqlNode 在头文件里只有前置声明，析构要在这里（完整类型可见）实例化
+UnboundSubQueryExpr::~UnboundSubQueryExpr() = default;
 
 SubQueryExpr::SubQueryExpr(
     shared_ptr<SelectStmt> select_stmt, Mode mode, unique_ptr<Expression> left, shared_ptr<Result> result)

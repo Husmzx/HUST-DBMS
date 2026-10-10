@@ -25,6 +25,7 @@ See the Mulan PSL v2 for more details. */
 class Tuple;
 class Session;
 class SelectStmt;
+class SelectSqlNode;
 
 /**
  * @defgroup Expression
@@ -49,6 +50,7 @@ enum class ExprType
   CONJUNCTION,  ///< 多个表达式使用同一种关系(AND或OR)来联结
   ARITHMETIC,   ///< 算术运算
   AGGREGATION,  ///< 聚合运算
+  UNBOUND_SUB_QUERY,  ///< 括号里的子查询，还没绑定成 SelectStmt（绑定时才知道查哪张表）
   SUB_QUERY,    ///< 子查询
 };
 
@@ -404,12 +406,23 @@ public:
 
   unique_ptr<Expression> copy() const override
   {
+    unique_ptr<ArithmeticExpr> copied;
     if (right_) {
-      return make_unique<ArithmeticExpr>(arithmetic_type_, left_->copy(), right_->copy());
+      copied = make_unique<ArithmeticExpr>(arithmetic_type_, left_->copy(), right_->copy());
     } else {
-      return make_unique<ArithmeticExpr>(arithmetic_type_, left_->copy(), nullptr);
+      copied = make_unique<ArithmeticExpr>(arithmetic_type_, left_->copy(), nullptr);
     }
+    copied->set_null_on_div_by_zero(null_on_div_by_zero_);
+    return copied;
   }
+
+  /**
+   * @brief SQL 查询表达式里除零得 NULL（题面"运算出现异常按 NULL"、MySQL 同）。
+   * @details `calc` 是 miniob 自己的历史语句，它的期望值是 float 最大值（`basic.result` 记的就是它），
+   * 所以这个开关默认关，由 ExpressionBinder 在绑定 SQL 表达式时打开。
+   */
+  void set_null_on_div_by_zero(bool enabled) { null_on_div_by_zero_ = enabled; }
+  bool null_on_div_by_zero() const { return null_on_div_by_zero_; }
 
   bool     equal(const Expression &other) const override;
   ExprType type() const override { return ExprType::ARITHMETIC; }
@@ -440,6 +453,7 @@ private:
   Type                   arithmetic_type_;
   unique_ptr<Expression> left_;
   unique_ptr<Expression> right_;
+  bool                   null_on_div_by_zero_ = false;
 };
 
 class UnboundAggregateExpr : public Expression
@@ -540,6 +554,31 @@ private:
  * - IN / NOT_IN：左操作数在（不在）子查询的结果集合里；NULL 的规则见 00-通用.md V4。
  * 结果由 execute() 一次算好放在 result_ 里；copy() 出来的副本共享同一份结果。
  */
+/**
+ * @brief 括号里的子查询，例如 where a > (select max(b) from t2)。
+ * @details 解析期只能拿到语法树；绑定时（有 db 与表上下文）才解析成 SelectStmt，换成 SubQueryExpr。
+ */
+class UnboundSubQueryExpr : public Expression
+{
+public:
+  explicit UnboundSubQueryExpr(shared_ptr<SelectSqlNode> node) : node_(std::move(node)) {}
+
+  // 析构在 .cpp 里定义：SelectSqlNode 在这里只有前置声明，shared_ptr 的析构需要完整类型
+  virtual ~UnboundSubQueryExpr();
+
+  unique_ptr<Expression> copy() const override { return make_unique<UnboundSubQueryExpr>(node_); }
+
+  ExprType type() const override { return ExprType::UNBOUND_SUB_QUERY; }
+  AttrType value_type() const override { return AttrType::UNDEFINED; }
+
+  RC get_value(const Tuple &tuple, Value &value) const override { return RC::INTERNAL; }
+
+  const shared_ptr<SelectSqlNode> &node() const { return node_; }
+
+private:
+  shared_ptr<SelectSqlNode> node_;
+};
+
 class SubQueryExpr : public Expression
 {
 public:

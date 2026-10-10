@@ -31,3 +31,32 @@ create table exp_table2(id int, col1 int);
 insert into exp_table2 VALUES (1, 1);
 insert into exp_table2 VALUES (2, 3);
 -- sort select exp_table.id,3*exp_table2.col1/(exp_table.col2+2) from exp_table,exp_table2 where 3*exp_table2.col1/(exp_table.col2+2)>1;
+-- echo 3. expression and NULL (number + NULL is NULL, comparison with NULL is false)
+create table exp_null(id int, num int nullable);
+insert into exp_null VALUES (1, 1);
+insert into exp_null VALUES (2, NULL);
+insert into exp_null VALUES (3, 3);
+-- sort select id,num+1 from exp_null;
+-- sort select id,1+num from exp_null;
+-- sort select id,num-num from exp_null;
+-- sort select id,-num from exp_null;
+-- sort select * from exp_null where num+1 > 2;
+-- sort select * from exp_null where num+2 = 3;
+-- sort select * from exp_null where num is null;
+update exp_null set num = -1 where id = 3;
+-- sort select * from exp_null;
+
+-- echo 4. expression over an indexed column: the answer must not depend on the index
+create table exp_idx(id int, col1 int, col2 int);
+create index exp_idx_i on exp_idx(col1);
+create table exp_plain(id int, col1 int, col2 int);
+insert into exp_idx VALUES (1, 2, 3);
+insert into exp_idx VALUES (2, 5, 6);
+insert into exp_plain VALUES (1, 2, 3);
+insert into exp_plain VALUES (2, 5, 6);
+-- sort select * from exp_idx where col1+0 = 2;
+-- sort select * from exp_plain where col1+0 = 2;
+-- sort select * from exp_idx where col1*1 > 3;
+-- sort select * from exp_plain where col1*1 > 3;
+-- sort select * from exp_idx where col1 = 2 and col2-3 = 0;
+-- sort select * from exp_plain where col1 = 2 and col2-3 = 0;

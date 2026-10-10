@@ -53,7 +53,8 @@ RC ExpressionIterator::iterate_child_expr(Expression &expr, function<RC(unique_p
 
       auto &arithmetic_expr = static_cast<ArithmeticExpr &>(expr);
       rc = callback(arithmetic_expr.left());
-      if (OB_SUCC(rc)) {
+      if (OB_SUCC(rc) && arithmetic_expr.right() != nullptr) {
+        // 取负（NEGATIVE）没有右操作数
         rc = callback(arithmetic_expr.right());
       }
     } break;
@@ -74,6 +75,7 @@ RC ExpressionIterator::iterate_child_expr(Expression &expr, function<RC(unique_p
     case ExprType::NONE:
     case ExprType::STAR:
     case ExprType::UNBOUND_FIELD:
+    case ExprType::UNBOUND_SUB_QUERY:
     case ExprType::FIELD:
     case ExprType::VALUE: {
       // Do nothing

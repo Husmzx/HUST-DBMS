@@ -691,6 +691,12 @@ expression:
       $$ = $2;
       $$->set_name(token_name(sql_string, &@$));
     }
+    | LBRACE select_stmt RBRACE {
+      // 括号里的子查询：这是"标量子查询/IN 的右操作数"的未绑定占位，绑定时（有 db）才解析成 SelectStmt
+      $$ = new UnboundSubQueryExpr(make_shared<SelectSqlNode>(std::move($2->selection)));
+      $$->set_name(token_name(sql_string, &@$));
+      delete $2;
+    }
     | '-' expression %prec UMINUS {
       $$ = create_arithmetic_expression(ArithmeticExpr::Type::NEGATIVE, $2, nullptr, sql_string, &@$);
     }
@@ -864,53 +870,15 @@ condition_list:
     }
     ;
 condition:
-    rel_attr comp_op value
+    /* 比较的两个操作数都是表达式：常量、列、算术表达式、括号里的子查询。
+       MySQL 就是"表达式 比较符 表达式"这一条规则，1 = 5/4、col1-2 > 0、a > (select ...) 全落在它上面。
+       原来的 rel_attr|value comp_op rel_attr|value 四条规则被它取代：留着的话在 comp_op 上有移进/归约冲突。 */
+    expression comp_op expression
     {
       $$ = new ConditionSqlNode;
-      $$->left_is_attr = 1;
-      $$->left_attr = *$1;
-      $$->right_is_attr = 0;
-      $$->right_value = *$3;
-      $$->comp = $2;
-
-      delete $1;
-      delete $3;
-    }
-    | value comp_op value 
-    {
-      $$ = new ConditionSqlNode;
-      $$->left_is_attr = 0;
-      $$->left_value = *$1;
-      $$->right_is_attr = 0;
-      $$->right_value = *$3;
-      $$->comp = $2;
-
-      delete $1;
-      delete $3;
-    }
-    | rel_attr comp_op rel_attr
-    {
-      $$ = new ConditionSqlNode;
-      $$->left_is_attr = 1;
-      $$->left_attr = *$1;
-      $$->right_is_attr = 1;
-      $$->right_attr = *$3;
-      $$->comp = $2;
-
-      delete $1;
-      delete $3;
-    }
-    | value comp_op rel_attr
-    {
-      $$ = new ConditionSqlNode;
-      $$->left_is_attr = 0;
-      $$->left_value = *$1;
-      $$->right_is_attr = 1;
-      $$->right_attr = *$3;
-      $$->comp = $2;
-
-      delete $1;
-      delete $3;
+      $$->left_operand  = shared_ptr<Expression>($1);
+      $$->right_operand = shared_ptr<Expression>($3);
+      $$->comp          = $2;
     }
     | rel_attr IS null_test
     {
@@ -959,32 +927,6 @@ condition:
       $$->sub_query     = make_shared<SelectSqlNode>(std::move($5->selection));
 
       delete $1;
-      delete $5;
-    }
-    | rel_attr comp_op LBRACE select_stmt RBRACE
-    {
-      $$ = new ConditionSqlNode;
-      $$->left_is_attr       = 1;
-      $$->left_attr          = *$1;
-      $$->right_is_attr      = 0;
-      $$->right_is_sub_query = true;
-      $$->comp               = $2;
-      $$->sub_query          = make_shared<SelectSqlNode>(std::move($4->selection));
-
-      delete $1;
-      delete $4;
-    }
-    | LBRACE select_stmt RBRACE comp_op rel_attr
-    {
-      $$ = new ConditionSqlNode;
-      $$->left_is_attr      = 1;
-      $$->left_attr         = *$5;
-      $$->right_is_attr     = 0;
-      $$->right_is_sub_query = true;
-      $$->comp              = flip_comp_op($4);
-      $$->sub_query         = make_shared<SelectSqlNode>(std::move($2->selection));
-
-      delete $2;
       delete $5;
     }
     ;

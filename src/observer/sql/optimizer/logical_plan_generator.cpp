@@ -161,6 +161,30 @@ RC LogicalPlanGenerator::create_plan(SelectStmt *select_stmt, unique_ptr<Logical
   return RC::SUCCESS;
 }
 
+/**
+ * @brief 收集一个（已绑定的）表达式引用的表
+ * @details 条件两边的操作数是表达式：列、常量、算术表达式、括号子查询。只有 FieldExpr 知道自己属于
+ * 哪张表。子查询只算外层的左操作数，子查询自己查的表不算 —— 否则谓词会被下推到错的位置去。
+ */
+static void collect_expression_tables(Expression *expr, vector<const Table *> &out)
+{
+  if (expr == nullptr) {
+    return;
+  }
+  if (expr->type() == ExprType::FIELD) {
+    const Table *table = static_cast<FieldExpr *>(expr)->field().table();
+    if (table != nullptr && std::find(out.begin(), out.end(), table) == out.end()) {
+      out.push_back(table);
+    }
+    return;
+  }
+  ExpressionIterator::iterate_child_expr(*expr, [&out](unique_ptr<Expression> &child) -> RC {
+    collect_expression_tables(child.get(), out);
+    return RC::SUCCESS;
+  });
+}
+
+
 RC LogicalPlanGenerator::create_plan(FilterStmt *filter_stmt, unique_ptr<LogicalOperator> &logical_operator)
 {
   RC                             rc = RC::SUCCESS;
@@ -215,13 +239,21 @@ RC LogicalPlanGenerator::create_filter_unit_expression(FilterUnit *filter_unit, 
   const FilterObj &filter_obj_left  = filter_unit->left();
   const FilterObj &filter_obj_right = filter_unit->right();
 
-  unique_ptr<Expression> left(filter_obj_left.is_attr
-                                  ? static_cast<Expression *>(new FieldExpr(filter_obj_left.field))
-                                  : static_cast<Expression *>(new ValueExpr(filter_obj_left.value)));
+  // 表达式操作数（1 = 5/4、col1-2 > 0、a > (select ...)）在 FilterStmt 里就绑好了，直接取；
+  // 其余条件还是"一边列一边常量"的老形状，现场拼出来
+  unique_ptr<Expression> left;
+  if (filter_unit->left_expr() != nullptr) {
+    left = std::move(filter_unit->left_expr());
+  } else {
+    left.reset(filter_obj_left.is_attr ? static_cast<Expression *>(new FieldExpr(filter_obj_left.field))
+                                       : static_cast<Expression *>(new ValueExpr(filter_obj_left.value)));
+  }
 
   // 与子查询比较：子查询就是右边的操作数，类型转换逻辑照旧（子查询的值类型由它那一列决定）
   unique_ptr<Expression> right;
-  if (filter_unit->sub_query_expr() != nullptr) {
+  if (filter_unit->right_expr() != nullptr) {
+    right = std::move(filter_unit->right_expr());
+  } else if (filter_unit->sub_query_expr() != nullptr) {
     right = std::move(filter_unit->sub_query_expr());
   } else if (filter_obj_right.is_attr) {
     right.reset(new FieldExpr(filter_obj_right.field));
@@ -336,8 +368,14 @@ RC LogicalPlanGenerator::create_scan_and_filter_plan(SelectStmt *select_stmt, un
 
   for (FilterUnit *unit : filter_units) {
     vector<const Table *> refs;
-    collect_tables(unit->left(), refs);
-    collect_tables(unit->right(), refs);
+    // 表达式操作数（1 = 5/4、t1.id = t2.id、col1-2 > 0）走表达式树；其余还是 FilterObj
+    if (unit->left_expr() != nullptr || unit->right_expr() != nullptr) {
+      collect_expression_tables(unit->left_expr().get(), refs);
+      collect_expression_tables(unit->right_expr().get(), refs);
+    } else {
+      collect_tables(unit->left(), refs);
+      collect_tables(unit->right(), refs);
+    }
 
     if (refs.empty()) {
       const_units.push_back(unit);

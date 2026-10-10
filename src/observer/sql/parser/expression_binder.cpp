@@ -17,6 +17,7 @@ See the Mulan PSL v2 for more details. */
 #include "common/lang/ranges.h"
 #include "sql/parser/expression_binder.h"
 #include "sql/expr/expression_iterator.h"
+#include "sql/stmt/select_stmt.h"
 
 using namespace common;
 
@@ -95,6 +96,10 @@ RC ExpressionBinder::bind_expression(unique_ptr<Expression> &expr, vector<unique
 
     case ExprType::ARITHMETIC: {
       return bind_arithmetic_expression(expr, bound_expressions);
+    } break;
+
+    case ExprType::UNBOUND_SUB_QUERY: {
+      return bind_unbound_sub_query_expression(expr, bound_expressions);
     } break;
 
     case ExprType::AGGREGATION: {
@@ -350,6 +355,9 @@ RC ExpressionBinder::bind_arithmetic_expression(
     return RC::INVALID_ARGUMENT;
   }
 
+  // 绑定过的就是 SQL 查询里的表达式：除零得 NULL（`calc` 语句不走绑定，保持 float 最大值的老行为）
+  arithmetic_expr->set_null_on_div_by_zero(true);
+
   RC rc = bind_expression(left_expr, child_bound_expressions);
   if (OB_FAIL(rc)) {
     return rc;
@@ -365,6 +373,11 @@ RC ExpressionBinder::bind_arithmetic_expression(
     left_expr.reset(left.release());
   }
 
+  // 取负（NEGATIVE，文法里的 '-' expression）只有一个操作数，右边是空的：没东西可绑，直接收工
+  if (right_expr == nullptr) {
+    bound_expressions.emplace_back(std::move(expr));
+    return RC::SUCCESS;
+  }
   child_bound_expressions.clear();
   rc = bind_expression(right_expr, child_bound_expressions);
   if (OB_FAIL(rc)) {
@@ -488,5 +501,36 @@ RC ExpressionBinder::bind_aggregate_expression(
   }
 
   bound_expressions.emplace_back(std::move(aggregate_expr));
+  return RC::SUCCESS;
+}
+
+/**
+ * @brief 绑定括号里的子查询：把语法树解析成 SelectStmt，换成 SubQueryExpr
+ * @details 子查询自己带 from，用它自己的表上下文（SelectStmt::create 内部再建一个 BinderContext），
+ * 外层的表不参与 —— 简单子查询不与主查询关联。
+ */
+RC ExpressionBinder::bind_unbound_sub_query_expression(
+    unique_ptr<Expression> &expr, vector<unique_ptr<Expression>> &bound_expressions)
+{
+  if (nullptr == expr) {
+    return RC::SUCCESS;
+  }
+
+  if (context_.db() == nullptr) {
+    LOG_WARN("no db in the binder context, cannot bind a sub query");
+    return RC::INTERNAL;
+  }
+
+  auto unbound_sub_query_expr = static_cast<UnboundSubQueryExpr *>(expr.get());
+
+  Stmt *stmt = nullptr;
+  RC    rc   = SelectStmt::create(context_.db(), *unbound_sub_query_expr->node(), stmt);
+  if (OB_FAIL(rc)) {
+    LOG_WARN("failed to create the statement of the sub query. rc=%s", strrc(rc));
+    return rc;
+  }
+
+  shared_ptr<SelectStmt> select_stmt(static_cast<SelectStmt *>(stmt));
+  bound_expressions.emplace_back(make_unique<SubQueryExpr>(select_stmt, SubQueryExpr::Mode::SCALAR));
   return RC::SUCCESS;
 }

@@ -90,6 +90,7 @@ UnboundAggregateExpr *create_aggregate_expression(const char *aggregate_name,
         FLOAT_T
         VECTOR_T
         DATE_T
+        TEXT_T
         HELP
         EXIT
         DOT //QUOTE
@@ -402,6 +403,16 @@ attr_def:
       $$->type = (AttrType)$2;
       $$->name = $1;
       $$->length = 4;
+      $$->nullable = $3 != 0;
+    }
+    | ID TEXT_T nullable_spec
+    {
+      // text 是固定 4096 字节的字符串类型，超出部分写入时截断（00-通用.md V3）。
+      // 单独一条规则，避免走 `ID type nullable_spec` 被当成默认长度 4。
+      $$ = new AttrInfoSqlNode;
+      $$->type = AttrType::TEXTS;
+      $$->name = $1;
+      $$->length = 4096;
       $$->nullable = $3 != 0;
     }
     | ID NULLABLE

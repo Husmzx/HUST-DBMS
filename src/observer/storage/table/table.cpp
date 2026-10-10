@@ -290,9 +290,9 @@ RC Table::set_value_to_record(char *record_data, const Value &value, const Field
 
   size_t       copy_len = field->len();
   const size_t data_len = value.length();
-  if (field->type() == AttrType::CHARS) {
-    // 超长的字符串，MySQL 严格模式下报错，不截断；insert、load data、update 共用这里，行为才一致
-    if (data_len > copy_len) {
+  if (field->type() == AttrType::CHARS || field->type() == AttrType::TEXTS) {
+    // char 超长在 MySQL 严格模式下报错；text 超长按约定 V3 截断为字段长度
+    if (field->type() == AttrType::CHARS && data_len > copy_len) {
       LOG_WARN("value is too long for field. field=%s, value length=%d, field length=%d",
           field->name(), static_cast<int>(data_len), static_cast<int>(copy_len));
       return RC::INVALID_ARGUMENT;

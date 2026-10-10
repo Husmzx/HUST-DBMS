@@ -1,0 +1,100 @@
+-- echo init
+create table t1(id int, age int);
+create table t2(id int, name char(4));
+create table t3(id int, num2 int);
+insert into t1 values(1,10);
+insert into t1 values(2,20);
+insert into t2 values(1,'a');
+insert into t2 values(3,'c');
+insert into t3 values(1,120);
+insert into t3 values(3,800);
+
+-- echo 1. multi-table header rule under inner join (each column carries its table name)
+-- sort select * from t1 inner join t2 on t1.id=t2.id;
+-- sort select t1.id from t1 inner join t2 on t1.id=t2.id;
+-- sort select name from t1 inner join t2 on t1.id=t2.id;
+-- sort select t2.name, t1.age from t1 inner join t2 on t1.id=t2.id;
+-- sort select * from t2 inner join t1 on t1.id=t2.id;
+-- sort select t1.*, t2.name from t1 inner join t2 on t1.id=t2.id;
+-- sort select * from t1 inner join t2 on t1.id=t2.id inner join t3 on t1.id=t3.id;
+-- sort select t1.id, t2.id, t3.id from t1 inner join t2 on t1.id=t2.id inner join t3 on t1.id=t3.id;
+select t1.age from t1 inner join t2 on t1.id=t2.id;
+select t1.id, t2.name from t1 inner join t2 on t1.id=t2.id;
+
+-- echo 2. constant ON conditions: on 1=1 / on 1=0 must fold, not crash
+-- sort select * from t1 inner join t2 on 1=1;
+select count(*) from t1 inner join t2 on 1=1;
+select count(*) from t1 inner join t2 on 1=0;
+select * from t1 inner join t2 on 1=0;
+select count(*) from t1 inner join t2 on 1=2;
+select count(*) from t1 inner join t2 on t1.id=t2.id and 1=0;
+select * from t1 inner join t2 on t1.id=t2.id and 1=0;
+select count(*) from t1 inner join t2 on 1=0 and t1.id=t2.id;
+-- sort select * from t1 inner join t2 on t1.id=t2.id and 1=1;
+select count(*) from t1 inner join t2 on 1=1 where t1.id=1;
+select count(*) from t1 inner join t2 on 1=0 where t1.id=1;
+
+-- echo 2b. a constant-false predicate must not wrongly affect rows
+select * from t1 where 1=0 and id=1;
+delete from t1 where 1=0 and id=1;
+select * from t1;
+update t1 set age=999 where 1=0 and id=1;
+select * from t1;
+
+-- echo 3. join on a char column: empty-string keys match each other
+create table es1(id int, k char(4));
+create table es2(id int, k char(4));
+insert into es1 values(1,'');
+insert into es1 values(2,'a');
+insert into es1 values(3,'b');
+insert into es2 values(10,'');
+insert into es2 values(20,'a');
+insert into es2 values(30,'c');
+-- sort select es1.id, es2.id from es1 inner join es2 on es1.k=es2.k;
+-- sort select es1.id, es2.id from es2 inner join es1 on es1.k=es2.k;
+select count(*) from es1 inner join es2 on es1.k='';
+select count(*) from es1 inner join es2 on es1.k=es2.k where es2.k='';
+select es1.k, es2.k from es1 inner join es2 on es1.k=es2.k and es1.k='';
+
+-- echo 4. NULL keys do not join
+create table n1(id int, num int null);
+create table n2(id int, num int null);
+insert into n1 values(1,10);
+insert into n1 values(2,null);
+insert into n2 values(1,10);
+insert into n2 values(2,null);
+insert into n2 values(3,10);
+-- sort select n1.id, n2.id from n1 inner join n2 on n1.num=n2.num;
+select count(*) from n1 inner join n2 on n1.num=n2.num;
+-- sort select n1.id, n2.id from n1 inner join n2 on n1.num is null;
+select * from n1 inner join n2 on n1.num=n2.num;
+
+-- echo 5. inner join with order by
+select t2.name from t1 inner join t2 on t1.id=t2.id order by t2.name;
+select t2.name from t1 inner join t2 on t1.id=t2.id order by t2.name desc;
+select * from t1 inner join t2 on t1.id=t2.id order by t1.id, t2.id;
+select t1.id from t1 inner join t2 on 1=1 order by t1.id, t2.id;
+select t1.id from t1 inner join t2 on t1.id=t2.id inner join t3 on t1.id=t3.id order by t1.id desc;
+
+-- echo 6. malformed / unknown references must fail, and the server keeps working
+select * from t1 inner join t2 on t1.nope=t2.id;
+select * from t1 inner join t2 on t1.id=t2.nope;
+select * from t1 inner join t2 on t1.id=t3.id;
+select * from t1 inner join t9 on t1.id=t9.id;
+select nope from t1 inner join t2 on t1.id=t2.id;
+select * from t1 inner join t2 on;
+select * from t1;
+select * from t1 inner join t2 on t1.id=t2.id;
+
+-- echo 6b. join without ON is a cross join (MySQL-compatible), order unspecified
+-- sort select * from t1 inner join t2;
+-- sort select * from t1 inner join t2 on t1.id=t2.id inner join t3;
+
+-- echo 7. aggregate header stays verbatim on a join
+select count(*) from t1 inner join t2 on t1.id=t2.id;
+select max(t1.id) from t1 inner join t2 on t1.id=t2.id;
+select min(t1.age), max(t2.name) from t1 inner join t2 on t1.id=t2.id;
+select count(t1.id), count(t2.id) from t1 inner join t2 on 1=1;
+select avg(t1.age) from t1 inner join t2 on 1=1;
+select max(t1.id), min(t3.num2) from t1 inner join t2 on t1.id=t2.id inner join t3 on t1.id=t3.id;
+select count(*) from t1 inner join t2 on t1.id=t2.id where t1.age>100;

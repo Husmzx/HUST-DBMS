@@ -18,6 +18,7 @@ See the Mulan PSL v2 for more details. */
 #include "sql/optimizer/logical_plan_generator.h"
 #include "sql/optimizer/physical_plan_generator.h"
 #include "sql/stmt/select_stmt.h"
+#include "sql/stmt/filter_stmt.h"
 #include "session/session.h"
 #include "storage/trx/trx.h"
 
@@ -724,29 +725,159 @@ SubQueryExpr::~SubQueryExpr() = default;
 
 unique_ptr<Expression> SubQueryExpr::copy() const
 {
-  return unique_ptr<Expression>(new SubQueryExpr(select_stmt_, mode_, left_ == nullptr ? nullptr : left_->copy(), result_));
+  unique_ptr<SubQueryExpr> copied(
+      new SubQueryExpr(select_stmt_, mode_, left_ == nullptr ? nullptr : left_->copy(), result_));
+  copied->correlated_ = correlated_;
+  copied->level_      = level_;
+  copied->runtime_    = runtime_;
+  copied->session_    = session_;
+  return copied;
+}
+
+/**
+ * @brief 这个表达式树里有没有用到父查询的列（直接 OUTER_FIELD，或嵌着一层相关的子查询）
+ * @details 判定必须在绑定阶段做：等到执行阶段才发现，聚合算子会把内层的错误吞掉，
+ * 子查询会给出一个空的错误结果并被缓存，外层就永远拿不到正确的值。
+ */
+static bool expr_refers_outer(Expression *expr)
+{
+  if (expr == nullptr) {
+    return false;
+  }
+
+  switch (expr->type()) {
+    case ExprType::OUTER_FIELD: {
+      return true;
+    }
+    case ExprType::SUB_QUERY: {
+      // 嵌着的子查询自己已经判定过了（绑定是自下而上的）：它相关，本层也就相关
+      return static_cast<SubQueryExpr *>(expr)->correlated();
+    }
+    case ExprType::COMPARISON: {
+      auto *comparison_expr = static_cast<ComparisonExpr *>(expr);
+      return expr_refers_outer(comparison_expr->left().get()) || expr_refers_outer(comparison_expr->right().get());
+    }
+    case ExprType::CONJUNCTION: {
+      for (auto &child : static_cast<ConjunctionExpr *>(expr)->children()) {
+        if (expr_refers_outer(child.get())) {
+          return true;
+        }
+      }
+      return false;
+    }
+    case ExprType::ARITHMETIC: {
+      auto *arithmetic_expr = static_cast<ArithmeticExpr *>(expr);
+      return expr_refers_outer(arithmetic_expr->left().get()) ||
+             (arithmetic_expr->right() != nullptr && expr_refers_outer(arithmetic_expr->right().get()));
+    }
+    case ExprType::CAST: {
+      return expr_refers_outer(static_cast<CastExpr *>(expr)->child().get());
+    }
+    case ExprType::AGGREGATION: {
+      return expr_refers_outer(static_cast<AggregateExpr *>(expr)->child().get());
+    }
+    default: {
+      return false;
+    }
+  }
+}
+
+/// 子查询语句里有没有用到父查询的列：选择列表、where、group by、order by 都要看
+static bool select_stmt_refers_outer(SelectStmt *select_stmt)
+{
+  if (select_stmt == nullptr) {
+    return false;
+  }
+
+  for (auto &expr : select_stmt->query_expressions()) {
+    if (expr_refers_outer(expr.get())) {
+      return true;
+    }
+  }
+  for (auto &expr : select_stmt->group_by()) {
+    if (expr_refers_outer(expr.get())) {
+      return true;
+    }
+  }
+  for (auto &expr : select_stmt->order_by()) {
+    if (expr_refers_outer(expr.get())) {
+      return true;
+    }
+  }
+
+  FilterStmt *filter_stmt = select_stmt->filter_stmt();
+  if (filter_stmt != nullptr) {
+    for (FilterUnit *unit : filter_stmt->filter_units()) {
+      if (expr_refers_outer(unit->left_expr().get()) || expr_refers_outer(unit->right_expr().get()) ||
+          expr_refers_outer(unit->sub_query_expr().get())) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void SubQueryExpr::set_outer_context(int level, shared_ptr<SubQueryRuntime> runtime)
+{
+  level_      = level;
+  runtime_    = std::move(runtime);
+  correlated_ = select_stmt_refers_outer(select_stmt_.get());
+  if (correlated_) {
+    LOG_TRACE("the sub query refers to the outer query, it will be executed once per outer row");
+  }
 }
 
 RC SubQueryExpr::execute(Session *session)
 {
+  // 相关子查询要按外层每一行重算，这里只记下 session（重算时要用它拿 trx）
+  session_ = session;
+  if (correlated_) {
+    return RC::SUCCESS;
+  }
   if (result_->executed) {
     return result_->status;
   }
-  result_->executed = true;
 
+  RC rc = run(session);
+  if (rc != RC::SUCCESS && runtime_ != nullptr && runtime_->outer_unavailable) {
+    // 兜底：静态判定漏掉的父查询引用。改判为相关子查询，到取值时按行重算。
+    // 不能把这次的失败记进 result_，否则外层语句会以 FAILURE 收场。
+    runtime_->outer_unavailable = false;
+    correlated_                 = true;
+    LOG_TRACE("the sub query turns out to refer to the outer query, it will be executed once per outer row");
+    return RC::SUCCESS;
+  }
+
+  result_->executed = true;
+  result_->status   = rc;
+  return rc;
+}
+
+RC SubQueryExpr::run(Session *session) const
+{
   if (select_stmt_ == nullptr) {
     LOG_WARN("the sub query statement is null");
-    result_->status = RC::INTERNAL;
-    return result_->status;
+    return RC::INTERNAL;
   }
+
+  result_->values.clear();
 
   RC rc = RC::SUCCESS;
 
+  // 规划会把语句的投影 move 进逻辑计划（LogicalPlanGenerator::create_plan），所以一个 SelectStmt 只能规划一次。
+  // 相关子查询每扫一行外层就要重算，这里先留一份投影，规划完放回去，语句才能反复规划。
+  vector<unique_ptr<Expression>> saved_query_expressions;
+  for (auto &expr : select_stmt_->query_expressions()) {
+    saved_query_expressions.emplace_back(expr->copy());
+  }
+
   unique_ptr<LogicalOperator> logical_operator;
   rc = LogicalPlanGenerator().create(select_stmt_.get(), logical_operator);
+  if (select_stmt_->query_expressions().empty()) {
+    select_stmt_->query_expressions().swap(saved_query_expressions);
+  }
   if (OB_FAIL(rc)) {
     LOG_WARN("failed to create the logical plan of the sub query. rc=%s", strrc(rc));
-    result_->status = rc;
     return rc;
   }
 
@@ -754,7 +885,6 @@ RC SubQueryExpr::execute(Session *session)
   rc = PhysicalPlanGenerator().create(*logical_operator, physical_operator, session);
   if (OB_FAIL(rc)) {
     LOG_WARN("failed to create the physical plan of the sub query. rc=%s", strrc(rc));
-    result_->status = rc;
     return rc;
   }
 
@@ -765,7 +895,6 @@ RC SubQueryExpr::execute(Session *session)
   rc = physical_operator->open(trx);
   if (OB_FAIL(rc)) {
     LOG_WARN("failed to open the sub query operator. rc=%s", strrc(rc));
-    result_->status = rc;
     return rc;
   }
 
@@ -789,18 +918,46 @@ RC SubQueryExpr::execute(Session *session)
   }
 
   // 与标量比较时子查询只能有一行（MySQL: Subquery returns more than 1 row）。
-  // 必须在计划阶段就失败：等执行到一半再报错，输出里已经写了表头，就成不了 FAILURE。
+  // 非相关子查询靠这里在计划阶段就失败：等执行到一半再报错，输出里已经写了表头，就成不了 FAILURE。
   if (OB_SUCC(rc) && mode_ == Mode::SCALAR && result_->values.size() > 1) {
     LOG_WARN("the sub query returns %d rows, but only one is allowed", static_cast<int>(result_->values.size()));
     rc = RC::INVALID_ARGUMENT;
   }
 
-  result_->status = rc;
   return rc;
+}
+
+RC SubQueryExpr::correlated_value(const Tuple &tuple, Value &value) const
+{
+  if (runtime_ == nullptr || session_ == nullptr) {
+    LOG_WARN("the correlated sub query has no runtime or session");
+    return RC::INTERNAL;
+  }
+
+  const size_t saved = runtime_->tuples.size();
+
+  // 按层号对齐：外层语句跑内层之前，第 0..level_-1 层的行已经在栈上了
+  runtime_->tuples.resize(level_);
+  runtime_->tuples.push_back(&tuple);
+  runtime_->outer_unavailable = false;
+
+  RC rc = run(session_);
+
+  runtime_->tuples.resize(saved);
+  runtime_->outer_unavailable = false;
+  if (OB_FAIL(rc)) {
+    return rc;
+  }
+
+  return value_of(tuple, value);
 }
 
 RC SubQueryExpr::get_value(const Tuple &tuple, Value &value) const
 {
+  if (correlated_) {
+    return correlated_value(tuple, value);
+  }
+
   if (!result_->executed) {
     LOG_WARN("the sub query has not been executed");
     return RC::INTERNAL;
@@ -809,6 +966,11 @@ RC SubQueryExpr::get_value(const Tuple &tuple, Value &value) const
     return result_->status;
   }
 
+  return value_of(tuple, value);
+}
+
+RC SubQueryExpr::value_of(const Tuple &tuple, Value &value) const
+{
   if (mode_ == Mode::SCALAR) {
     if (result_->values.size() > 1) {
       // MySQL: Subquery returns more than 1 row
@@ -857,4 +1019,33 @@ RC SubQueryExpr::get_value(const Tuple &tuple, Value &value) const
   // not in 里只要有一个 NULL，结果既不是 TRUE 也不是 FALSE，WHERE 里按 FALSE 处理（MySQL 同）
   value.set_boolean(mode_ == Mode::IN ? found : (!found && !has_null));
   return RC::SUCCESS;
+}
+
+bool OuterFieldExpr::equal(const Expression &other) const
+{
+  if (this == &other) {
+    return true;
+  }
+  if (other.type() != ExprType::OUTER_FIELD) {
+    return false;
+  }
+  const auto &other_outer_field_expr = static_cast<const OuterFieldExpr &>(other);
+  return depth_ == other_outer_field_expr.depth_ && field_.table_name() == other_outer_field_expr.field_.table_name() &&
+         field_.field_name() == other_outer_field_expr.field_.field_name();
+}
+
+RC OuterFieldExpr::get_value(const Tuple &tuple, Value &value) const
+{
+  if (runtime_ == nullptr || depth_ < 0 || static_cast<size_t>(depth_) >= runtime_->tuples.size() ||
+      runtime_->tuples[depth_] == nullptr) {
+    // 父查询那一行还没准备好（计划阶段跑内层就是这种情形）：让 SubQueryExpr 改成按行重算
+    if (runtime_ != nullptr) {
+      runtime_->outer_unavailable = true;
+    }
+    LOG_TRACE("the outer tuple of level %d is not available yet", depth_);
+    return RC::INVALID_ARGUMENT;
+  }
+
+  TupleCellSpec spec(field_.table_name(), field_.field_name());
+  return runtime_->tuples[depth_]->find_cell(spec, value);
 }

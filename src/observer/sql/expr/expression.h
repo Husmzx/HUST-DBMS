@@ -52,6 +52,7 @@ enum class ExprType
   AGGREGATION,  ///< 聚合运算
   UNBOUND_SUB_QUERY,  ///< 括号里的子查询，还没绑定成 SelectStmt（绑定时才知道查哪张表）
   SUB_QUERY,    ///< 子查询
+  OUTER_FIELD,  ///< 外层查询的列（相关子查询里引用父查询的列时才出现）
 };
 
 /**
@@ -579,6 +580,53 @@ private:
   shared_ptr<SelectSqlNode> node_;
 };
 
+/**
+ * @brief 一条语句里所有子查询共享的运行期状态
+ * @details 相关子查询每扫到外层一行就要重算一次，重算时内层要能看见外层那一行。
+ * 内层执行前，SubQueryExpr 把自己的外层元组压进 tuples；内层用到外层列时按层号取。
+ * 层号从 0（最外层查询）开始，tuples[i] 就是第 i 层查询当前的那一行。
+ */
+struct SubQueryRuntime
+{
+  vector<const Tuple *> tuples;
+
+  /// 内层要用的外层行还没准备好（计划阶段执行内层就是这种情形）：
+  /// 这一次执行作废，改成取值的时候按行重算。
+  bool outer_unavailable = false;
+};
+
+/**
+ * @brief 相关子查询里对父查询某一列的引用，例如 `where csq_2.feat2 > csq_1.feat1` 里的 `csq_1.feat1`
+ * @details 绑定期就知道是哪张表的哪一列（所以不用再查元数据），运行期从外层元组栈里取值。
+ */
+class OuterFieldExpr : public Expression
+{
+public:
+  OuterFieldExpr(const Field &field, int depth, shared_ptr<SubQueryRuntime> runtime)
+      : field_(field), depth_(depth), runtime_(std::move(runtime))
+  {}
+
+  virtual ~OuterFieldExpr() = default;
+
+  bool equal(const Expression &other) const override;
+
+  unique_ptr<Expression> copy() const override { return make_unique<OuterFieldExpr>(field_, depth_, runtime_); }
+
+  ExprType type() const override { return ExprType::OUTER_FIELD; }
+  AttrType value_type() const override { return field_.attr_type(); }
+  int      value_length() const override { return field_.meta()->len(); }
+
+  const Field &field() const { return field_; }
+  int          depth() const { return depth_; }
+
+  RC get_value(const Tuple &tuple, Value &value) const override;
+
+private:
+  Field                       field_;
+  int                         depth_ = 0;  ///< 引用的是第几层查询（0 = 最外层）
+  shared_ptr<SubQueryRuntime> runtime_;
+};
+
 class SubQueryExpr : public Expression
 {
 public:
@@ -604,8 +652,16 @@ public:
 
   unique_ptr<Expression> &left() { return left_; }
 
+  /// 相关子查询（内层引用了父查询的列）：不能预先算、不能缓存，要按外层每一行重算
+  bool correlated() const { return correlated_; }
+
+  /// 绑定时记下它所在的那一层与外层元组栈（两者都由 BinderContext 一路传下来），
+  /// 并在这里判定它是不是相关子查询（内层直接或间接引用了父查询的列）。
+  void set_outer_context(int level, shared_ptr<SubQueryRuntime> runtime);
+
   /**
    * @brief 执行子查询并把结果缓存到表达式里。必须在 get_value 之前、用同一个 trx 调用一次。
+   * @details 非相关子查询在这里一次算完；相关子查询这里只记下 session，改到 get_value 时按行重算。
    */
   RC execute(Session *session);
 
@@ -619,10 +675,23 @@ private:
 
   SubQueryExpr(shared_ptr<SelectStmt> select_stmt, Mode mode, unique_ptr<Expression> left, shared_ptr<Result> result);
 
+  /// 真跑一次子查询，结果放进 result_->values（先清空）。相关子查询每外层行调一次。
+  RC run(Session *session) const;
+
+  /// 用 result_->values 算出这个表达式在该行上的值：SCALAR 取值，IN / NOT_IN 判成员资格
+  RC value_of(const Tuple &tuple, Value &value) const;
+
+  /// 相关子查询取值：把外层这一行压进栈、重算内层、再取值
+  RC correlated_value(const Tuple &tuple, Value &value) const;
+
 private:
-  shared_ptr<SelectStmt> select_stmt_;
-  Mode                   mode_;
-  AttrType               value_type_ = AttrType::UNDEFINED;
-  unique_ptr<Expression> left_;    ///< IN / NOT_IN 的左操作数
-  shared_ptr<Result>     result_;  ///< execute() 的结果，副本之间共享
+  shared_ptr<SelectStmt>      select_stmt_;
+  Mode                        mode_;
+  AttrType                    value_type_ = AttrType::UNDEFINED;
+  unique_ptr<Expression>      left_;    ///< IN / NOT_IN 的左操作数
+  shared_ptr<Result>          result_;  ///< execute() 的结果，副本之间共享
+  bool                        correlated_ = false;
+  int                         level_      = 0;  ///< 本子查询在语法树里的层号（最外层查询是 0）
+  shared_ptr<SubQueryRuntime> runtime_;         ///< 外层元组栈，同一条语句里共享
+  Session                    *session_ = nullptr;  ///< execute() 时记下，相关子查询重算要用
 };

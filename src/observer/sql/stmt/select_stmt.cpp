@@ -31,7 +31,7 @@ SelectStmt::~SelectStmt()
   }
 }
 
-RC SelectStmt::create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt)
+RC SelectStmt::create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt, BinderContext *outer)
 {
   if (nullptr == db) {
     LOG_WARN("invalid argument. db is null");
@@ -40,6 +40,15 @@ RC SelectStmt::create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt)
 
   BinderContext binder_context;
   binder_context.set_db(db);  // 括号里的子查询要用它去库里找表
+  if (outer != nullptr) {
+    // 子查询：比父查询深一层，共用同一条语句的外层元组栈（相关子查询每外层行重算时要用）
+    binder_context.set_outer(outer);
+    binder_context.set_level(outer->level() + 1);
+    binder_context.set_sub_query_runtime(outer->sub_query_runtime());
+  } else {
+    binder_context.set_level(0);
+    binder_context.set_sub_query_runtime(make_shared<SubQueryRuntime>());
+  }
 
   // collect tables in `from` statement
   vector<Table *>                tables;
@@ -142,7 +151,8 @@ RC SelectStmt::create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt)
       &table_map,
       select_sql.conditions.data(),
       static_cast<int>(select_sql.conditions.size()),
-      filter_stmt);
+      filter_stmt,
+      &binder_context);
   if (rc != RC::SUCCESS) {
     LOG_WARN("cannot construct filter stmt");
     return rc;

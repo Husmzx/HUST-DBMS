@@ -30,16 +30,41 @@ FilterStmt::~FilterStmt()
 }
 
 RC FilterStmt::create(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
-    const ConditionSqlNode *conditions, int condition_num, FilterStmt *&stmt)
+    const ConditionSqlNode *conditions, int condition_num, FilterStmt *&stmt, BinderContext *enclosing)
 {
   RC rc = RC::SUCCESS;
   stmt  = nullptr;
+
+  // 本层查询的绑定上下文：条件里的表达式与子查询都拿它做绑定（要用 db、表和层号）
+  BinderContext binder_context;
+  binder_context.set_db(db);
+  if (default_table != nullptr) {
+    binder_context.add_table(default_table);
+  }
+  if (tables != nullptr) {
+    for (auto &entry : *tables) {
+      // delete/update 把同一张表既当 default_table 又放进表 map，别加两遍：加两遍不带表名的列会被当成歧义
+      if (entry.second != default_table) {
+        binder_context.add_table(entry.second);
+      }
+    }
+  }
+  if (enclosing != nullptr) {
+    // 与调用方（select 列表的绑定）同属一层：层号、外层链、子查询运行上下文都照抄
+    binder_context.set_level(enclosing->level());
+    binder_context.set_outer(enclosing->outer());
+    binder_context.set_sub_query_runtime(enclosing->sub_query_runtime());
+  } else {
+    // 顶层（update / delete 直接建 FilterStmt）：自己起一条语句的外层元组栈
+    binder_context.set_level(0);
+    binder_context.set_sub_query_runtime(make_shared<SubQueryRuntime>());
+  }
 
   FilterStmt *tmp_stmt = new FilterStmt();
   for (int i = 0; i < condition_num; i++) {
     FilterUnit *filter_unit = nullptr;
 
-    rc = create_filter_unit(db, default_table, tables, conditions[i], filter_unit);
+    rc = create_filter_unit(db, default_table, tables, conditions[i], filter_unit, binder_context);
     if (rc != RC::SUCCESS) {
       delete tmp_stmt;
       LOG_WARN("failed to create filter unit. condition index=%d", i);
@@ -100,12 +125,13 @@ RC get_table_and_field(Db *db, Table *default_table, unordered_map<string, Table
  * 文法里 `(select ...) < a` 已经翻转成 `a > (select ...)`。
  */
 static RC create_sub_query_expression(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
-    const ConditionSqlNode &condition, unique_ptr<Expression> &expression)
+    const ConditionSqlNode &condition, BinderContext &binder_context, unique_ptr<Expression> &expression)
 {
   RC rc = RC::SUCCESS;
 
   Stmt *stmt = nullptr;
-  rc         = SelectStmt::create(db, *condition.sub_query, stmt);
+  // 把本层的绑定上下文传下去：子查询里引用父查询的列时才能认出来（相关子查询）
+  rc         = SelectStmt::create(db, *condition.sub_query, stmt, &binder_context);
   if (OB_FAIL(rc)) {
     LOG_WARN("failed to create the sub query statement. rc=%s", strrc(rc));
     return rc;
@@ -128,12 +154,16 @@ static RC create_sub_query_expression(Db *db, Table *default_table, unordered_ma
       return rc;
     }
     unique_ptr<Expression> left(new FieldExpr(table, field));
-    expression = make_unique<SubQueryExpr>(
+    auto                   sub_query_expr = make_unique<SubQueryExpr>(
         select_stmt, condition.comp == NOT_EQUAL ? SubQueryExpr::Mode::NOT_IN : SubQueryExpr::Mode::IN, std::move(left));
+    sub_query_expr->set_outer_context(binder_context.level(), binder_context.sub_query_runtime());
+    expression = std::move(sub_query_expr);
     return rc;
   }
 
-  expression = make_unique<SubQueryExpr>(select_stmt, SubQueryExpr::Mode::SCALAR);
+  auto sub_query_expr = make_unique<SubQueryExpr>(select_stmt, SubQueryExpr::Mode::SCALAR);
+  sub_query_expr->set_outer_context(binder_context.level(), binder_context.sub_query_runtime());
+  expression = std::move(sub_query_expr);
   return rc;
 }
 
@@ -142,23 +172,9 @@ static RC create_sub_query_expression(Db *db, Table *default_table, unordered_ma
  * @details 列绑成 FieldExpr（不带表名的列在唯一表里找，多张表都有就是歧义），算术表达式递归绑定，
  * 括号子查询绑成 SubQueryExpr。规则与 select 列表的绑定一致（ExpressionBinder）。
  */
-static RC bind_operand_expressions(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
-    const ConditionSqlNode &condition, FilterUnit *filter_unit)
+static RC bind_operand_expressions(
+    const ConditionSqlNode &condition, FilterUnit *filter_unit, BinderContext &binder_context)
 {
-  BinderContext binder_context;
-  binder_context.set_db(db);
-  if (default_table != nullptr) {
-    binder_context.add_table(default_table);
-  }
-  if (tables != nullptr) {
-    for (auto &entry : *tables) {
-      // delete/update 把同一张表既当 default_table 又放进表 map，别加两遍：加两遍不带表名的列会被当成歧义
-      if (entry.second != default_table) {
-        binder_context.add_table(entry.second);
-      }
-    }
-  }
-
   ExpressionBinder binder(binder_context);
   for (int side = 0; side < 2; side++) {
     const shared_ptr<Expression> &operand = (side == 0) ? condition.left_operand : condition.right_operand;
@@ -188,7 +204,7 @@ static RC bind_operand_expressions(Db *db, Table *default_table, unordered_map<s
 }
 
 RC FilterStmt::create_filter_unit(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
-    const ConditionSqlNode &condition, FilterUnit *&filter_unit)
+    const ConditionSqlNode &condition, FilterUnit *&filter_unit, BinderContext &binder_context)
 {
   RC rc = RC::SUCCESS;
 
@@ -203,7 +219,7 @@ RC FilterStmt::create_filter_unit(Db *db, Table *default_table, unordered_map<st
   // 比较的两个操作数都是表达式（文法里的 expression comp_op expression）：1 = 5/4、col1-2 > 0、
   // a > (select ...) 都走这里。绑定要用 db 与表上下文，所以放在这一层。
   if (condition.left_operand != nullptr || condition.right_operand != nullptr) {
-    rc = bind_operand_expressions(db, default_table, tables, condition, filter_unit);
+    rc = bind_operand_expressions(condition, filter_unit, binder_context);
     if (OB_FAIL(rc)) {
       LOG_WARN("failed to bind the operands of the condition. rc=%s", strrc(rc));
       delete filter_unit;
@@ -217,7 +233,7 @@ RC FilterStmt::create_filter_unit(Db *db, Table *default_table, unordered_map<st
   // 带子查询的条件：子查询在这里（有 db）解析并包成表达式；其它绑定照旧
   if (condition.sub_query != nullptr) {
     unique_ptr<Expression> sub_query_expr;
-    rc = create_sub_query_expression(db, default_table, tables, condition, sub_query_expr);
+    rc = create_sub_query_expression(db, default_table, tables, condition, binder_context, sub_query_expr);
     if (OB_FAIL(rc)) {
       LOG_WARN("failed to create the sub query expression. rc=%s", strrc(rc));
       delete filter_unit;

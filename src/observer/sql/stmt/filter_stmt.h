@@ -23,6 +23,7 @@ See the Mulan PSL v2 for more details. */
 class Db;
 class Table;
 class FieldMeta;
+class BinderContext;
 
 struct FilterObj
 {
@@ -93,11 +94,12 @@ public:
   const vector<FilterUnit *> &filter_units() const { return filter_units_; }
 
 public:
+  /// enclosing 是所属查询的绑定上下文（有它才能认出子查询里对父查询列的引用）；顶层查询传 nullptr。
   static RC create(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
-      const ConditionSqlNode *conditions, int condition_num, FilterStmt *&stmt);
+      const ConditionSqlNode *conditions, int condition_num, FilterStmt *&stmt, BinderContext *enclosing = nullptr);
 
   static RC create_filter_unit(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
-      const ConditionSqlNode &condition, FilterUnit *&filter_unit);
+      const ConditionSqlNode &condition, FilterUnit *&filter_unit, BinderContext &binder_context);
 
 private:
   vector<FilterUnit *> filter_units_;  // 默认当前都是AND关系

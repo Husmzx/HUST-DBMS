@@ -22,6 +22,7 @@ class FieldMeta;
 class FilterStmt;
 class Db;
 class Table;
+class BinderContext;
 
 /**
  * @brief 表示select语句
@@ -36,7 +37,8 @@ public:
   StmtType type() const override { return StmtType::SELECT; }
 
 public:
-  static RC create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt);
+  /// outer 是父查询的绑定上下文：子查询用它认出对父查询列的引用；顶层查询传 nullptr。
+  static RC create(Db *db, SelectSqlNode &select_sql, Stmt *&stmt, BinderContext *outer = nullptr);
 
 public:
   const vector<Table *> &tables() const { return tables_; }

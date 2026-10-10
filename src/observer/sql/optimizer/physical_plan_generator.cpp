@@ -57,6 +57,59 @@ See the Mulan PSL v2 for more details. */
 
 using namespace std;
 
+// 简单子查询（不引用外层的列）可以先把子查询整体算完，再跑外层。
+// 生成物理计划时（这里能拿到 session/trx）把表达式树里的子查询都执行掉，结果缓存在表达式里。
+static RC execute_sub_queries(Expression *expr, Session *session)
+{
+  RC rc = RC::SUCCESS;
+  if (expr == nullptr) {
+    return rc;
+  }
+
+  switch (expr->type()) {
+    case ExprType::SUB_QUERY: {
+      rc = static_cast<SubQueryExpr *>(expr)->execute(session);
+    } break;
+
+    case ExprType::COMPARISON: {
+      auto *comparison_expr = static_cast<ComparisonExpr *>(expr);
+      rc                    = execute_sub_queries(comparison_expr->left().get(), session);
+      if (OB_SUCC(rc)) {
+        rc = execute_sub_queries(comparison_expr->right().get(), session);
+      }
+    } break;
+
+    case ExprType::CONJUNCTION: {
+      auto *conjunction_expr = static_cast<ConjunctionExpr *>(expr);
+      for (auto &child : conjunction_expr->children()) {
+        rc = execute_sub_queries(child.get(), session);
+        if (OB_FAIL(rc)) {
+          break;
+        }
+      }
+    } break;
+
+    case ExprType::CAST: {
+      rc = execute_sub_queries(static_cast<CastExpr *>(expr)->child().get(), session);
+    } break;
+
+    default: break;
+  }
+  return rc;
+}
+
+static RC execute_sub_queries(vector<unique_ptr<Expression>> &expressions, Session *session)
+{
+  for (auto &expr : expressions) {
+    RC rc = execute_sub_queries(expr.get(), session);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("failed to execute the sub query. rc=%s", strrc(rc));
+      return rc;
+    }
+  }
+  return RC::SUCCESS;
+}
+
 RC PhysicalPlanGenerator::create(LogicalOperator &logical_operator, unique_ptr<PhysicalOperator> &oper, Session* session)
 {
   RC rc = RC::SUCCESS;
@@ -190,6 +243,12 @@ static RC make_index_key(const TableMeta &table_meta, const IndexMeta &index_met
 RC PhysicalPlanGenerator::create_plan(TableGetLogicalOperator &table_get_oper, unique_ptr<PhysicalOperator> &oper, Session* session)
 {
   vector<unique_ptr<Expression>> &predicates = table_get_oper.predicates();
+
+  RC rc = execute_sub_queries(predicates, session);
+  if (OB_FAIL(rc)) {
+    return rc;
+  }
+
   // 看看是否有可以用于索引查找的表达式
   Table *table = table_get_oper.table();
 
@@ -325,6 +384,11 @@ RC PhysicalPlanGenerator::create_plan(PredicateLogicalOperator &pred_oper, uniqu
 
   vector<unique_ptr<Expression>> &expressions = pred_oper.expressions();
   ASSERT(expressions.size() == 1, "predicate logical operator's children should be 1");
+
+  RC rc2 = execute_sub_queries(expressions, session);
+  if (OB_FAIL(rc2)) {
+    return rc2;
+  }
 
   unique_ptr<Expression> expression = std::move(expressions.front());
   oper = unique_ptr<PhysicalOperator>(new PredicatePhysicalOperator(std::move(expression)));

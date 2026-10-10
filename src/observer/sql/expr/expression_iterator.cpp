@@ -63,6 +63,14 @@ RC ExpressionIterator::iterate_child_expr(Expression &expr, function<RC(unique_p
       rc = callback(aggregate_expr.child());
     } break;
 
+    case ExprType::SUB_QUERY: {
+      // 子查询自己的表不参与外层的重写，只有 in/not in 的左操作数是外层的列
+      auto &sub_query_expr = static_cast<SubQueryExpr &>(expr);
+      if (sub_query_expr.left() != nullptr) {
+        rc = callback(sub_query_expr.left());
+      }
+    } break;
+
     case ExprType::NONE:
     case ExprType::STAR:
     case ExprType::UNBOUND_FIELD:

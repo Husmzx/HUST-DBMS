@@ -59,10 +59,15 @@ public:
   const FilterObj &left() const { return left_; }
   const FilterObj &right() const { return right_; }
 
+  /// 带子查询的条件：表达式在这里建好（要用到 db），由逻辑计划生成器取走
+  void                    set_sub_query_expr(unique_ptr<Expression> expr) { sub_query_expr_ = std::move(expr); }
+  unique_ptr<Expression> &sub_query_expr() { return sub_query_expr_; }
+
 private:
-  CompOp    comp_ = NO_OP;
-  FilterObj left_;
-  FilterObj right_;
+  CompOp                 comp_ = NO_OP;
+  FilterObj              left_;
+  FilterObj              right_;
+  unique_ptr<Expression> sub_query_expr_;  ///< in/not in 时它就是整个谓词；否则是右边的操作数
 };
 
 /**

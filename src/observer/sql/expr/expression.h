@@ -23,6 +23,8 @@ See the Mulan PSL v2 for more details. */
 #include "storage/common/chunk.h"
 
 class Tuple;
+class Session;
+class SelectStmt;
 
 /**
  * @defgroup Expression
@@ -47,6 +49,7 @@ enum class ExprType
   CONJUNCTION,  ///< 多个表达式使用同一种关系(AND或OR)来联结
   ARITHMETIC,   ///< 算术运算
   AGGREGATION,  ///< 聚合运算
+  SUB_QUERY,    ///< 子查询
 };
 
 /**
@@ -527,4 +530,60 @@ public:
 private:
   Type                   aggregate_type_;
   unique_ptr<Expression> child_;
+};
+
+/**
+ * @brief 子查询表达式
+ * @ingroup Expression
+ * @details 简单子查询（不引用外层的列），所以可以先把子查询整体算完再跑外层：
+ * - SCALAR：子查询返回一列，拿它的值当普通值参与比较。0 行 -> NULL；多行 -> 报错（与 MySQL 一致）。
+ * - IN / NOT_IN：左操作数在（不在）子查询的结果集合里；NULL 的规则见 00-通用.md V4。
+ * 结果由 execute() 一次算好放在 result_ 里；copy() 出来的副本共享同一份结果。
+ */
+class SubQueryExpr : public Expression
+{
+public:
+  enum class Mode
+  {
+    SCALAR,
+    IN,
+    NOT_IN
+  };
+
+public:
+  SubQueryExpr(shared_ptr<SelectStmt> select_stmt, Mode mode, unique_ptr<Expression> left = nullptr);
+  virtual ~SubQueryExpr();
+
+  unique_ptr<Expression> copy() const override;
+
+  ExprType type() const override { return ExprType::SUB_QUERY; }
+  AttrType value_type() const override { return value_type_; }
+
+  RC get_value(const Tuple &tuple, Value &value) const override;
+
+  Mode mode() const { return mode_; }
+
+  unique_ptr<Expression> &left() { return left_; }
+
+  /**
+   * @brief 执行子查询并把结果缓存到表达式里。必须在 get_value 之前、用同一个 trx 调用一次。
+   */
+  RC execute(Session *session);
+
+private:
+  struct Result
+  {
+    bool          executed = false;
+    RC            status   = RC::SUCCESS;
+    vector<Value> values;
+  };
+
+  SubQueryExpr(shared_ptr<SelectStmt> select_stmt, Mode mode, unique_ptr<Expression> left, shared_ptr<Result> result);
+
+private:
+  shared_ptr<SelectStmt> select_stmt_;
+  Mode                   mode_;
+  AttrType               value_type_ = AttrType::UNDEFINED;
+  unique_ptr<Expression> left_;    ///< IN / NOT_IN 的左操作数
+  shared_ptr<Result>     result_;  ///< execute() 的结果，副本之间共享
 };

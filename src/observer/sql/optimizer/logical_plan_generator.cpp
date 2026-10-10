@@ -186,7 +186,7 @@ RC LogicalPlanGenerator::create_filter_expressions(
     const vector<FilterUnit *> &filter_units, vector<unique_ptr<Expression>> &expressions)
 {
   RC rc = RC::SUCCESS;
-  for (const FilterUnit *filter_unit : filter_units) {
+  for (FilterUnit *filter_unit : filter_units) {
     unique_ptr<Expression> expression;
     rc = create_filter_unit_expression(filter_unit, expression);
     if (OB_FAIL(rc)) {
@@ -198,9 +198,19 @@ RC LogicalPlanGenerator::create_filter_expressions(
   return rc;
 }
 
-RC LogicalPlanGenerator::create_filter_unit_expression(const FilterUnit *filter_unit, unique_ptr<Expression> &expression)
+RC LogicalPlanGenerator::create_filter_unit_expression(FilterUnit *filter_unit, unique_ptr<Expression> &expression)
 {
   RC rc = RC::SUCCESS;
+
+  // in / not in：子查询表达式本身就是整个谓词
+  if (filter_unit->sub_query_expr() != nullptr) {
+    Expression *sub_query_expr = filter_unit->sub_query_expr().get();
+    if (sub_query_expr->type() == ExprType::SUB_QUERY &&
+        static_cast<SubQueryExpr *>(sub_query_expr)->mode() != SubQueryExpr::Mode::SCALAR) {
+      expression = std::move(filter_unit->sub_query_expr());
+      return rc;
+    }
+  }
 
   const FilterObj &filter_obj_left  = filter_unit->left();
   const FilterObj &filter_obj_right = filter_unit->right();
@@ -209,9 +219,15 @@ RC LogicalPlanGenerator::create_filter_unit_expression(const FilterUnit *filter_
                                   ? static_cast<Expression *>(new FieldExpr(filter_obj_left.field))
                                   : static_cast<Expression *>(new ValueExpr(filter_obj_left.value)));
 
-  unique_ptr<Expression> right(filter_obj_right.is_attr
-                                   ? static_cast<Expression *>(new FieldExpr(filter_obj_right.field))
-                                   : static_cast<Expression *>(new ValueExpr(filter_obj_right.value)));
+  // 与子查询比较：子查询就是右边的操作数，类型转换逻辑照旧（子查询的值类型由它那一列决定）
+  unique_ptr<Expression> right;
+  if (filter_unit->sub_query_expr() != nullptr) {
+    right = std::move(filter_unit->sub_query_expr());
+  } else if (filter_obj_right.is_attr) {
+    right.reset(new FieldExpr(filter_obj_right.field));
+  } else {
+    right.reset(new ValueExpr(filter_obj_right.value));
+  }
 
   // NULL 没有类型，不做隐式转换；is [not] null 只看左边的值是不是 NULL，两边类型不用一致
   auto is_null_literal = [](const unique_ptr<Expression> &expr) {

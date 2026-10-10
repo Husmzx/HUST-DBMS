@@ -64,6 +64,14 @@ enum CompOp
  * 左边和右边理论上都可以是任意的数据，比如是字段（属性，列），也可以是数值常量。
  * 这个结构中记录的仅仅支持字段和值。
  */
+/**
+ * @brief 描述一个条件比较
+ * @ingroup SQLParser
+ * @details 条件比较就是SQL查询中的 where a>b 这种。
+ * 操作数也可以是子查询：where a in (select ...)、where a > (select max(b) ...)。
+ */
+struct SelectSqlNode;
+
 struct ConditionSqlNode
 {
   int left_is_attr;              ///< TRUE if left-hand side is an attribute
@@ -75,6 +83,10 @@ struct ConditionSqlNode
                                  ///< 1时，操作符右边是属性名，0时，是属性值
   RelAttrSqlNode right_attr;     ///< right-hand side attribute if right_is_attr = TRUE 右边的属性
   Value          right_value;    ///< right-hand side value if right_is_attr = FALSE
+
+  bool right_is_sub_query = false;  ///< 比较时右边是子查询（左边是 attr；`(select ..) op a` 已在文法里翻转）
+  bool is_in              = false;  ///< IN / NOT IN（comp 记 EQUAL_TO / NOT_EQUAL），子查询在右边
+  shared_ptr<SelectSqlNode> sub_query;  ///< 子查询的语法树；nullptr 表示没有子查询
 };
 
 /**

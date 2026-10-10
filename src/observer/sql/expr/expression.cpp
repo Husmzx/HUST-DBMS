@@ -15,6 +15,11 @@ See the Mulan PSL v2 for more details. */
 #include "sql/expr/expression.h"
 #include "sql/expr/tuple.h"
 #include "sql/expr/arithmetic_operator.hpp"
+#include "sql/optimizer/logical_plan_generator.h"
+#include "sql/optimizer/physical_plan_generator.h"
+#include "sql/stmt/select_stmt.h"
+#include "session/session.h"
+#include "storage/trx/trx.h"
 
 using namespace std;
 
@@ -664,4 +669,160 @@ RC AggregateExpr::type_from_string(const char *type_str, AggregateExpr::Type &ty
     rc = RC::INVALID_ARGUMENT;
   }
   return rc;
+}
+
+SubQueryExpr::SubQueryExpr(shared_ptr<SelectStmt> select_stmt, Mode mode, unique_ptr<Expression> left)
+    : SubQueryExpr(std::move(select_stmt), mode, std::move(left), make_shared<Result>())
+{}
+
+SubQueryExpr::SubQueryExpr(
+    shared_ptr<SelectStmt> select_stmt, Mode mode, unique_ptr<Expression> left, shared_ptr<Result> result)
+    : select_stmt_(std::move(select_stmt)), mode_(mode), left_(std::move(left)), result_(std::move(result))
+{
+  // 与标量比较时，值的类型由子查询那一列决定（优化器要靠它决定是否插入类型转换）；
+  // in / not in 的结果是布尔
+  if (mode_ == Mode::SCALAR && select_stmt_ != nullptr && select_stmt_->query_expressions().size() == 1) {
+    value_type_ = select_stmt_->query_expressions()[0]->value_type();
+  } else {
+    value_type_ = AttrType::BOOLEANS;
+  }
+}
+
+SubQueryExpr::~SubQueryExpr() = default;
+
+unique_ptr<Expression> SubQueryExpr::copy() const
+{
+  return unique_ptr<Expression>(new SubQueryExpr(select_stmt_, mode_, left_ == nullptr ? nullptr : left_->copy(), result_));
+}
+
+RC SubQueryExpr::execute(Session *session)
+{
+  if (result_->executed) {
+    return result_->status;
+  }
+  result_->executed = true;
+
+  if (select_stmt_ == nullptr) {
+    LOG_WARN("the sub query statement is null");
+    result_->status = RC::INTERNAL;
+    return result_->status;
+  }
+
+  RC rc = RC::SUCCESS;
+
+  unique_ptr<LogicalOperator> logical_operator;
+  rc = LogicalPlanGenerator().create(select_stmt_.get(), logical_operator);
+  if (OB_FAIL(rc)) {
+    LOG_WARN("failed to create the logical plan of the sub query. rc=%s", strrc(rc));
+    result_->status = rc;
+    return rc;
+  }
+
+  unique_ptr<PhysicalOperator> physical_operator;
+  rc = PhysicalPlanGenerator().create(*logical_operator, physical_operator, session);
+  if (OB_FAIL(rc)) {
+    LOG_WARN("failed to create the physical plan of the sub query. rc=%s", strrc(rc));
+    result_->status = rc;
+    return rc;
+  }
+
+  Trx *trx = session->current_trx();
+  if (trx != nullptr) {
+    trx->start_if_need();
+  }
+  rc = physical_operator->open(trx);
+  if (OB_FAIL(rc)) {
+    LOG_WARN("failed to open the sub query operator. rc=%s", strrc(rc));
+    result_->status = rc;
+    return rc;
+  }
+
+  while (OB_SUCC(physical_operator->next())) {
+    Tuple *tuple = physical_operator->current_tuple();
+    Value  value;
+    rc = tuple->cell_at(0, value);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("failed to get the value of the sub query. rc=%s", strrc(rc));
+      break;
+    }
+    result_->values.push_back(value);
+  }
+  if (rc == RC::RECORD_EOF) {
+    rc = RC::SUCCESS;
+  }
+
+  RC close_rc = physical_operator->close();
+  if (OB_SUCC(rc)) {
+    rc = close_rc;
+  }
+
+  // 与标量比较时子查询只能有一行（MySQL: Subquery returns more than 1 row）。
+  // 必须在计划阶段就失败：等执行到一半再报错，输出里已经写了表头，就成不了 FAILURE。
+  if (OB_SUCC(rc) && mode_ == Mode::SCALAR && result_->values.size() > 1) {
+    LOG_WARN("the sub query returns %d rows, but only one is allowed", static_cast<int>(result_->values.size()));
+    rc = RC::INVALID_ARGUMENT;
+  }
+
+  result_->status = rc;
+  return rc;
+}
+
+RC SubQueryExpr::get_value(const Tuple &tuple, Value &value) const
+{
+  if (!result_->executed) {
+    LOG_WARN("the sub query has not been executed");
+    return RC::INTERNAL;
+  }
+  if (result_->status != RC::SUCCESS) {
+    return result_->status;
+  }
+
+  if (mode_ == Mode::SCALAR) {
+    if (result_->values.size() > 1) {
+      // MySQL: Subquery returns more than 1 row
+      LOG_WARN("the sub query returns %d rows", static_cast<int>(result_->values.size()));
+      return RC::INVALID_ARGUMENT;
+    }
+    if (result_->values.empty()) {
+      value.set_type(value_type_);
+      value.set_null();
+      return RC::SUCCESS;
+    }
+    value = result_->values[0];
+    return RC::SUCCESS;
+  }
+
+  if (left_ == nullptr) {
+    LOG_WARN("the left operand of the sub query is null");
+    return RC::INTERNAL;
+  }
+
+  Value left_value;
+  RC    rc = left_->get_value(tuple, left_value);
+  if (OB_FAIL(rc)) {
+    return rc;
+  }
+
+  // NULL 与任何值比较都是 FALSE（00-通用.md V4）：左边是 NULL 时 in 和 not in 都不命中
+  if (left_value.is_null()) {
+    value.set_boolean(false);
+    return RC::SUCCESS;
+  }
+
+  bool found    = false;
+  bool has_null = false;
+  for (const Value &item : result_->values) {
+    if (item.is_null()) {
+      has_null = true;
+      continue;
+    }
+    if (left_value.compare(item) == 0) {
+      found = true;
+      break;
+    }
+  }
+
+  // not in 里只要有一个 NULL，结果既不是 TRUE 也不是 FALSE，WHERE 里按 FALSE 处理（MySQL 同）
+  value.set_boolean(mode_ == Mode::IN ? found : (!found && !has_null));
+  return RC::SUCCESS;
 }

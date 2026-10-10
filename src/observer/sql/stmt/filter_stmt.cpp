@@ -13,6 +13,7 @@ See the Mulan PSL v2 for more details. */
 //
 
 #include "sql/stmt/filter_stmt.h"
+#include "sql/stmt/select_stmt.h"
 #include "common/lang/string.h"
 #include "common/log/log.h"
 #include "common/sys/rc.h"
@@ -92,6 +93,49 @@ RC get_table_and_field(Db *db, Table *default_table, unordered_map<string, Table
   return RC::SUCCESS;
 }
 
+/**
+ * @brief 把条件里的子查询解析成 SelectStmt，再包成 SubQueryExpr
+ * @details in / not in 的左操作数也在这里绑定。比较时子查询固定当右边的操作数：
+ * 文法里 `(select ...) < a` 已经翻转成 `a > (select ...)`。
+ */
+static RC create_sub_query_expression(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
+    const ConditionSqlNode &condition, unique_ptr<Expression> &expression)
+{
+  RC rc = RC::SUCCESS;
+
+  Stmt *stmt = nullptr;
+  rc         = SelectStmt::create(db, *condition.sub_query, stmt);
+  if (OB_FAIL(rc)) {
+    LOG_WARN("failed to create the sub query statement. rc=%s", strrc(rc));
+    return rc;
+  }
+  shared_ptr<SelectStmt> select_stmt(static_cast<SelectStmt *>(stmt));
+
+  // MySQL: Operand should contain 1 column(s)
+  if (select_stmt->query_expressions().size() != 1) {
+    LOG_WARN("the sub query should return exactly one column, but returns %d",
+        static_cast<int>(select_stmt->query_expressions().size()));
+    return RC::INVALID_ARGUMENT;
+  }
+
+  if (condition.is_in) {
+    Table           *table = nullptr;
+    const FieldMeta *field = nullptr;
+    rc                     = get_table_and_field(db, default_table, tables, condition.left_attr, table, field);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("cannot find the left attr of the sub query condition");
+      return rc;
+    }
+    unique_ptr<Expression> left(new FieldExpr(table, field));
+    expression = make_unique<SubQueryExpr>(
+        select_stmt, condition.comp == NOT_EQUAL ? SubQueryExpr::Mode::NOT_IN : SubQueryExpr::Mode::IN, std::move(left));
+    return rc;
+  }
+
+  expression = make_unique<SubQueryExpr>(select_stmt, SubQueryExpr::Mode::SCALAR);
+  return rc;
+}
+
 RC FilterStmt::create_filter_unit(Db *db, Table *default_table, unordered_map<string, Table *> *tables,
     const ConditionSqlNode &condition, FilterUnit *&filter_unit)
 {
@@ -104,6 +148,25 @@ RC FilterStmt::create_filter_unit(Db *db, Table *default_table, unordered_map<st
   }
 
   filter_unit = new FilterUnit;
+
+  // 带子查询的条件：子查询在这里（有 db）解析并包成表达式；其它绑定照旧
+  if (condition.sub_query != nullptr) {
+    unique_ptr<Expression> sub_query_expr;
+    rc = create_sub_query_expression(db, default_table, tables, condition, sub_query_expr);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("failed to create the sub query expression. rc=%s", strrc(rc));
+      delete filter_unit;
+      filter_unit = nullptr;
+      return rc;
+    }
+    filter_unit->set_sub_query_expr(std::move(sub_query_expr));
+
+    // in / not in：子查询表达式本身就是整个谓词，没有左右操作数
+    if (condition.is_in) {
+      filter_unit->set_comp(comp);
+      return RC::SUCCESS;
+    }
+  }
 
   if (condition.left_is_attr) {
     Table           *table = nullptr;

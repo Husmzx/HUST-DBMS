@@ -55,7 +55,7 @@ private:
   RC create_scan_and_filter_plan(SelectStmt *select_stmt, unique_ptr<LogicalOperator> &logical_operator);
 
   /// 把一个 filter unit 转成比较表达式（含隐式类型转换逻辑）
-  RC create_filter_unit_expression(const FilterUnit *filter_unit, unique_ptr<Expression> &expression);
+  RC create_filter_unit_expression(FilterUnit *filter_unit, unique_ptr<Expression> &expression);
 
   /// 把一组 filter unit 转成一组比较表达式（它们之间是 AND 关系）
   RC create_filter_expressions(const vector<FilterUnit *> &filter_units, vector<unique_ptr<Expression>> &expressions);

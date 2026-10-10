@@ -27,8 +27,10 @@ public:
   BplusTreeIndex() = default;
   virtual ~BplusTreeIndex() noexcept;
 
-  RC create(Table *table, const char *file_name, const IndexMeta &index_meta, const FieldMeta &field_meta) override;
-  RC open(Table *table, const char *file_name, const IndexMeta &index_meta, const FieldMeta &field_meta) override;
+  RC create(Table *table, const char *file_name, const IndexMeta &index_meta,
+      const vector<FieldMeta> &field_metas) override;
+  RC open(Table *table, const char *file_name, const IndexMeta &index_meta,
+      const vector<FieldMeta> &field_metas) override;
   RC close();
 
   RC insert_entry(const char *record, const RID *rid) override;
@@ -41,6 +43,24 @@ public:
       int right_len, bool right_inclusive) override;
 
   RC sync() override;
+
+private:
+  /**
+   * @brief 按索引列顺序，把记录里的各列值拼成用户键
+   * @param[out] key  长度至少 key_attr_length_
+   * @details 某一列为 NULL 时填 0：非唯一索引把这样的行也编进索引（否则按索引前缀查会漏掉它），
+   * 唯一索引不索引这样的行，见 should_skip_null()
+   */
+  void make_user_key(const char *record, char *key) const;
+
+  /// 唯一索引不索引含 NULL 的行（MySQL 里 NULL 不参与唯一性），这样可空列上的唯一索引允许多个 NULL
+  bool should_skip_null(const char *record) const;
+
+  /// 键里某一列是否需要用 C 字符串长度（只有单列 CHARS 索引如此，见 BplusTreeScanner::fix_user_key）
+  bool is_single_char_column() const
+  {
+    return field_metas_.size() == 1 && field_metas_[0].type() == AttrType::CHARS;
+  }
 
 private:
   bool             inited_ = false;

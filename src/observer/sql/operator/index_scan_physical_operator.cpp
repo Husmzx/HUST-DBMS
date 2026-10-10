@@ -25,12 +25,27 @@ IndexScanPhysicalOperator::IndexScanPhysicalOperator(Table *table, Index *index,
       right_inclusive_(right_inclusive)
 {
   if (left_value) {
-    left_value_ = *left_value;
+    left_key_.assign(left_value->data(), left_value->length());
+    has_left_key_ = true;
   }
   if (right_value) {
-    right_value_ = *right_value;
+    right_key_.assign(right_value->data(), right_value->length());
+    has_right_key_ = true;
   }
 }
+
+IndexScanPhysicalOperator::IndexScanPhysicalOperator(Table *table, Index *index, ReadWriteMode mode,
+    const string &left_key, bool left_inclusive, const string &right_key, bool right_inclusive)
+    : table_(table),
+      index_(index),
+      mode_(mode),
+      left_key_(left_key),
+      right_key_(right_key),
+      has_left_key_(true),
+      has_right_key_(true),
+      left_inclusive_(left_inclusive),
+      right_inclusive_(right_inclusive)
+{}
 
 RC IndexScanPhysicalOperator::open(Trx *trx)
 {
@@ -38,11 +53,11 @@ RC IndexScanPhysicalOperator::open(Trx *trx)
     return RC::INTERNAL;
   }
 
-  IndexScanner *index_scanner = index_->create_scanner(left_value_.data(),
-      left_value_.length(),
+  IndexScanner *index_scanner = index_->create_scanner(has_left_key_ ? left_key_.data() : nullptr,
+      static_cast<int>(left_key_.size()),
       left_inclusive_,
-      right_value_.data(),
-      right_value_.length(),
+      has_right_key_ ? right_key_.data() : nullptr,
+      static_cast<int>(right_key_.size()),
       right_inclusive_);
   if (nullptr == index_scanner) {
     LOG_WARN("failed to create index scanner");

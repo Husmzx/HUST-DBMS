@@ -28,6 +28,10 @@ public:
   IndexScanPhysicalOperator(Table *table, Index *index, ReadWriteMode mode, const Value *left_value,
       bool left_inclusive, const Value *right_value, bool right_inclusive);
 
+  /// 用原始字节做扫描边界。多列索引的用户键是各列的值依次拼接，不是单个 Value
+  IndexScanPhysicalOperator(Table *table, Index *index, ReadWriteMode mode, const string &left_key,
+      bool left_inclusive, const string &right_key, bool right_inclusive);
+
   virtual ~IndexScanPhysicalOperator() = default;
 
   PhysicalOperatorType type() const override { return PhysicalOperatorType::INDEX_SCAN; }
@@ -56,10 +60,13 @@ private:
   Record   current_record_;
   RowTuple tuple_;
 
-  Value left_value_;
-  Value right_value_;
-  bool  left_inclusive_  = false;
-  bool  right_inclusive_ = false;
+  // 边界是原始字节：空 key + has_*_key=false 表示该侧不设边界（扫描到端点）
+  string left_key_;
+  string right_key_;
+  bool   has_left_key_    = false;
+  bool   has_right_key_   = false;
+  bool   left_inclusive_  = false;
+  bool   right_inclusive_ = false;
 
   vector<unique_ptr<Expression>> predicates_;
 };

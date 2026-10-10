@@ -20,60 +20,97 @@ See the Mulan PSL v2 for more details. */
 #include "json/json.h"
 
 const static Json::StaticString FIELD_NAME("name");
-const static Json::StaticString FIELD_FIELD_NAME("field_name");
+const static Json::StaticString FIELD_FIELD_NAME("field_name");        // 旧格式：单个字符串
+const static Json::StaticString FIELD_FIELD_NAMES("field_names");      // 新格式：字符串数组
 const static Json::StaticString FIELD_UNIQUE("unique");
 
-RC IndexMeta::init(const char *name, const FieldMeta &field, bool unique)
+RC IndexMeta::init(const char *name, const vector<string> &fields, bool unique)
 {
   if (common::is_blank(name)) {
     LOG_ERROR("Failed to init index, name is empty.");
     return RC::INVALID_ARGUMENT;
   }
+  if (fields.empty()) {
+    LOG_ERROR("Failed to init index [%s], no field specified.", name);
+    return RC::INVALID_ARGUMENT;
+  }
 
   name_   = name;
-  field_  = field.name();
+  fields_ = fields;
   unique_ = unique;
   return RC::SUCCESS;
 }
 
 void IndexMeta::to_json(Json::Value &json_value) const
 {
-  json_value[FIELD_NAME]       = name_;
-  json_value[FIELD_FIELD_NAME] = field_;
-  json_value[FIELD_UNIQUE]     = unique_;
+  Json::Value field_names(Json::arrayValue);
+  for (const string &field : fields_) {
+    field_names.append(field);
+  }
+
+  json_value[FIELD_NAME]        = name_;
+  json_value[FIELD_FIELD_NAMES] = field_names;
+  json_value[FIELD_UNIQUE]      = unique_;
 }
 
 RC IndexMeta::from_json(const TableMeta &table, const Json::Value &json_value, IndexMeta &index)
 {
-  const Json::Value &name_value  = json_value[FIELD_NAME];
-  const Json::Value &field_value = json_value[FIELD_FIELD_NAME];
+  const Json::Value &name_value = json_value[FIELD_NAME];
   if (!name_value.isString()) {
     LOG_ERROR("Index name is not a string. json value=%s", name_value.toStyledString().c_str());
     return RC::INTERNAL;
   }
 
-  if (!field_value.isString()) {
-    LOG_ERROR("Field name of index [%s] is not a string. json value=%s",
-        name_value.asCString(), field_value.toStyledString().c_str());
+  // 新格式是 field_names 数组；旧元数据（单列索引）只有 field_name 字符串，兼容读
+  vector<string> fields;
+  const Json::Value &field_names_value = json_value[FIELD_FIELD_NAMES];
+  if (field_names_value.isArray()) {
+    for (const Json::Value &field_value : field_names_value) {
+      if (!field_value.isString()) {
+        LOG_ERROR("Field name of index [%s] is not a string. json value=%s",
+            name_value.asCString(), field_value.toStyledString().c_str());
+        return RC::INTERNAL;
+      }
+      fields.emplace_back(field_value.asCString());
+    }
+  } else {
+    const Json::Value &field_value = json_value[FIELD_FIELD_NAME];
+    if (!field_value.isString()) {
+      LOG_ERROR("Field name of index [%s] is not a string. json value=%s",
+          name_value.asCString(), field_value.toStyledString().c_str());
+      return RC::INTERNAL;
+    }
+    fields.emplace_back(field_value.asCString());
+  }
+
+  if (fields.empty()) {
+    LOG_ERROR("Deserialize index [%s]: no field.", name_value.asCString());
     return RC::INTERNAL;
   }
 
-  const FieldMeta *field = table.field(field_value.asCString());
-  if (nullptr == field) {
-    LOG_ERROR("Deserialize index [%s]: no such field: %s", name_value.asCString(), field_value.asCString());
-    return RC::SCHEMA_FIELD_MISSING;
+  for (const string &field_name : fields) {
+    const FieldMeta *field = table.field(field_name.c_str());
+    if (nullptr == field) {
+      LOG_ERROR("Deserialize index [%s]: no such field: %s", name_value.asCString(), field_name.c_str());
+      return RC::SCHEMA_FIELD_MISSING;
+    }
   }
 
   // 旧的元数据里没有 unique，缺省为普通索引
   const bool unique = json_value[FIELD_UNIQUE].isBool() ? json_value[FIELD_UNIQUE].asBool() : false;
-  return index.init(name_value.asCString(), *field, unique);
+  return index.init(name_value.asCString(), fields, unique);
 }
 
 const char *IndexMeta::name() const { return name_.c_str(); }
 
-const char *IndexMeta::field() const { return field_.c_str(); }
-
 void IndexMeta::desc(ostream &os) const
 {
-  os << "index name=" << name_ << ", field=" << field_ << ", unique=" << (unique_ ? "yes" : "no");
+  os << "index name=" << name_ << ", fields=";
+  for (size_t i = 0; i < fields_.size(); i++) {
+    if (i != 0) {
+      os << ",";
+    }
+    os << fields_[i];
+  }
+  os << ", unique=" << (unique_ ? "yes" : "no");
 }

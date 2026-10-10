@@ -49,36 +49,65 @@ enum class BplusTreeOperationType
   DELETE,
 };
 
+/// 一个索引最多支持几列（列 schema 存在 B+树文件头里，必须是定长的才能直接序列化）
+constexpr int MAX_INDEX_COLUMNS = 8;
+
+/**
+ * @brief 索引里一列的类型与长度
+ * @ingroup BPlusTree
+ */
+struct IndexKeyColumn
+{
+  AttrType type = AttrType::UNDEFINED;
+  int      len  = 0;
+};
+
 /**
  * @brief 属性比较(BplusTree)
+ * @details 索引可以有多个列。用户键是各列的值依次拼接；比较时按列顺序逐列比，
+ * 前几列相等就继续比下一列，全列相等才返回 0。单列索引就是只比一列，与旧行为一致。
  * @ingroup BPlusTree
  */
 class AttrComparator
 {
 public:
-  void init(AttrType type, int length)
+  void init(const vector<IndexKeyColumn> &columns)
   {
-    attr_type_   = type;
-    attr_length_ = length;
+    columns_     = columns;
+    attr_length_ = 0;
+    for (const IndexKeyColumn &column : columns_) {
+      attr_length_ += column.len;
+    }
   }
 
+  const vector<IndexKeyColumn> &columns() const { return columns_; }
+
+  /// 用户键的总长度（各列长度之和），不含 RID
   int attr_length() const { return attr_length_; }
 
   int operator()(const char *v1, const char *v2) const
   {
     // TODO: optimized the comparison
-    Value left;
-    left.set_type(attr_type_);
-    left.set_data(v1, attr_length_);
-    Value right;
-    right.set_type(attr_type_);
-    right.set_data(v2, attr_length_);
-    return DataType::type_instance(attr_type_)->compare(left, right);
+    int offset = 0;
+    for (const IndexKeyColumn &column : columns_) {
+      Value left;
+      left.set_type(column.type);
+      left.set_data(v1 + offset, column.len);
+      Value right;
+      right.set_type(column.type);
+      right.set_data(v2 + offset, column.len);
+      const int result = DataType::type_instance(column.type)->compare(left, right);
+      if (result != 0) {
+        return result;
+      }
+      offset += column.len;
+    }
+    return 0;
   }
 
 private:
-  AttrType attr_type_;
-  int      attr_length_;
+  vector<IndexKeyColumn> columns_;
+  int                    attr_length_ = 0;
 };
 
 /**
@@ -89,7 +118,7 @@ private:
 class KeyComparator
 {
 public:
-  void init(AttrType type, int length) { attr_comparator_.init(type, length); }
+  void init(const vector<IndexKeyColumn> &columns) { attr_comparator_.init(columns); }
 
   const AttrComparator &attr_comparator() const { return attr_comparator_; }
 
@@ -116,23 +145,36 @@ private:
 class AttrPrinter
 {
 public:
-  void init(AttrType type, int length)
+  void init(const vector<IndexKeyColumn> &columns)
   {
-    attr_type_   = type;
-    attr_length_ = length;
+    columns_     = columns;
+    attr_length_ = 0;
+    for (const IndexKeyColumn &column : columns_) {
+      attr_length_ += column.len;
+    }
   }
 
+  /// 用户键的总长度（各列长度之和），不含 RID
   int attr_length() const { return attr_length_; }
 
   string operator()(const char *v) const
   {
-    Value value(attr_type_, const_cast<char *>(v), attr_length_);
-    return value.to_string();
+    string str;
+    int    offset = 0;
+    for (size_t i = 0; i < columns_.size(); i++) {
+      if (i != 0) {
+        str += ",";
+      }
+      Value value(columns_[i].type, const_cast<char *>(v) + offset, columns_[i].len);
+      str += value.to_string();
+      offset += columns_[i].len;
+    }
+    return str;
   }
 
 private:
-  AttrType attr_type_;
-  int      attr_length_;
+  vector<IndexKeyColumn> columns_;
+  int                    attr_length_ = 0;
 };
 
 /**
@@ -142,7 +184,7 @@ private:
 class KeyPrinter
 {
 public:
-  void init(AttrType type, int length) { attr_printer_.init(type, length); }
+  void init(const vector<IndexKeyColumn> &columns) { attr_printer_.init(columns); }
 
   const AttrPrinter &attr_printer() const { return attr_printer_; }
 
@@ -164,7 +206,8 @@ private:
  * @brief the meta information of bplus tree
  * @ingroup BPlusTree
  * @details this is the first page of bplus tree.
- * only one field can be supported, can you extend it to multi-fields?
+ * 索引可以是多列的：用户键是各列的值依次拼接，各列的类型与长度存在这里，
+ * 恢复（WAL 重放头页）时也要靠它重建比较器，所以必须持久化、且定长。
  */
 struct IndexFileHeader
 {
@@ -176,9 +219,26 @@ struct IndexFileHeader
   PageNum  root_page;          ///< 根节点在磁盘中的页号
   int32_t  internal_max_size;  ///< 内部节点最大的键值对数
   int32_t  leaf_max_size;      ///< 叶子节点最大的键值对数
-  int32_t  attr_length;        ///< 键值的长度
+  int32_t  attr_length;        ///< 用户键的总长度（各索引列长度之和）
   int32_t  key_length;         ///< attr length + sizeof(RID)
-  AttrType attr_type;          ///< 键值的类型
+  AttrType attr_type;          ///< 单列索引时该列的类型；多列时无意义（保留字段）
+  int32_t  column_num;                                ///< 索引列数
+  AttrType column_types[MAX_INDEX_COLUMNS];           ///< 各列的类型
+  int32_t  column_lengths[MAX_INDEX_COLUMNS];         ///< 各列的长度
+
+  /// 取出各列的类型与长度，用于初始化比较器/打印器
+  vector<IndexKeyColumn> key_columns() const
+  {
+    vector<IndexKeyColumn> columns;
+    columns.reserve(column_num);
+    for (int i = 0; i < column_num; i++) {
+      columns.push_back(IndexKeyColumn{column_types[i], column_lengths[i]});
+    }
+    return columns;
+  }
+
+  /// 是否是单列的 CHARS 索引。只有这种索引才需要 fix_user_key 处理变长字符串
+  bool is_single_char_column() const { return column_num == 1 && column_types[0] == AttrType::CHARS; }
 
   const string to_string() const
   {
@@ -187,6 +247,14 @@ struct IndexFileHeader
     ss << "attr_length:" << attr_length << ","
        << "key_length:" << key_length << ","
        << "attr_type:" << attr_type_to_string(attr_type) << ","
+       << "columns:[";
+    for (int i = 0; i < column_num; i++) {
+      if (i != 0) {
+        ss << ",";
+      }
+      ss << attr_type_to_string(column_types[i]) << "(" << column_lengths[i] << ")";
+    }
+    ss << "],"
        << "root_page:" << root_page << ","
        << "internal_max_size:" << internal_max_size << ","
        << "leaf_max_size:" << leaf_max_size << ";";
@@ -454,14 +522,13 @@ public:
    * @param log_handler 记录日志
    * @param bpm 缓冲池管理器
    * @param file_name 文件名
-   * @param attr_type 属性类型
-   * @param attr_length 属性长度
+   * @param columns 索引各列的类型与长度，顺序就是索引列顺序
    * @param internal_max_size 内部节点最大大小
    * @param leaf_max_size 叶子节点最大大小
    */
-  RC create(LogHandler &log_handler, BufferPoolManager &bpm, const char *file_name, AttrType attr_type, int attr_length,
-      int internal_max_size = -1, int leaf_max_size = -1);
-  RC create(LogHandler &log_handler, DiskBufferPool &buffer_pool, AttrType attr_type, int attr_length,
+  RC create(LogHandler &log_handler, BufferPoolManager &bpm, const char *file_name,
+      const vector<IndexKeyColumn> &columns, int internal_max_size = -1, int leaf_max_size = -1);
+  RC create(LogHandler &log_handler, DiskBufferPool &buffer_pool, const vector<IndexKeyColumn> &columns,
       int internal_max_size = -1, int leaf_max_size = -1);
 
   /**
@@ -651,6 +718,9 @@ protected:
   unique_ptr<common::MemPoolItem> mem_pool_item_;
 
 private:
+  /// 从文件头里的列 schema 初始化比较器与打印器。create/open/WAL 恢复头页三处都要调
+  void init_key_meta();
+
   friend class BplusTreeScanner;
   friend class BplusTreeTester;
 };

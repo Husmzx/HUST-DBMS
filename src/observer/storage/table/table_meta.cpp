@@ -169,12 +169,45 @@ const IndexMeta *TableMeta::index(const char *name) const
 
 const IndexMeta *TableMeta::find_index_by_field(const char *field) const
 {
+  // 只找单列索引：多列索引的键是各列拼接，用单列的值当键去查会错位。
+  // 多列索引的使用（按列前缀匹配）见 TableMeta::find_index_by_prefix。
   for (const IndexMeta &index : indexes_) {
-    if (0 == strcasecmp(index.field(), field)) {
+    if (index.field_num() == 1 && 0 == strcasecmp(index.field(0), field)) {
       return &index;
     }
   }
   return nullptr;
+}
+
+const IndexMeta *TableMeta::find_index_by_fields(const vector<string> &fields, int &matched) const
+{
+  // fields 是查询里出现在等值条件中的所有字段名（顺序无关）。找一个索引，它的**列前缀**
+  // 尽量长地全部落在 fields 里——这就是"查询前缀与索引前缀匹配"。matched 返回匹配的列数。
+  const IndexMeta *best_index = nullptr;
+  int              best_len   = 0;
+  for (const IndexMeta &index : indexes_) {
+    int prefix_len = 0;
+    for (int i = 0; i < index.field_num(); i++) {
+      bool found = false;
+      for (const string &field : fields) {
+        if (0 == strcasecmp(index.field(i), field.c_str())) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        break;
+      }
+      prefix_len++;
+    }
+    if (prefix_len > best_len) {
+      best_len   = prefix_len;
+      best_index = &index;
+    }
+  }
+
+  matched = best_len;
+  return best_len > 0 ? best_index : nullptr;
 }
 
 const IndexMeta *TableMeta::index(int i) const { return &indexes_[i]; }

@@ -37,6 +37,7 @@ public:
   friend class CharType;
   friend class DateType;
   friend class VectorType;
+  friend class TextType;
 
   Value() = default;
 

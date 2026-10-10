@@ -30,6 +30,11 @@ RC CharType::set_value_from_str(Value &val, const string &data) const
 RC CharType::cast_to(const Value &val, AttrType type, Value &result) const
 {
   switch (type) {
+    case AttrType::TEXTS: {
+      result.set_string(val.value_.pointer_value_, val.length_);
+      result.set_type(AttrType::TEXTS);
+      return RC::SUCCESS;
+    }
     case AttrType::DATES: {
       int date_value = 0;
       RC  rc         = DateType::parse(val.value_.pointer_value_, date_value);
@@ -49,6 +54,9 @@ int CharType::cast_cost(AttrType type)
     return 0;
   }
   if (type == AttrType::DATES) {
+    return 1;
+  }
+  if (type == AttrType::TEXTS) {
     return 1;
   }
   return INT32_MAX;

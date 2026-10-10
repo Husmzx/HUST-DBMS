@@ -38,7 +38,8 @@ Value::Value(const Value &other)
   this->own_data_  = other.own_data_;
   this->is_null_   = other.is_null_;
   switch (this->attr_type_) {
-    case AttrType::CHARS: {
+    case AttrType::CHARS:
+    case AttrType::TEXTS: {
       set_string_from_other(other);
     } break;
 
@@ -70,7 +71,8 @@ Value &Value::operator=(const Value &other)
   this->own_data_  = other.own_data_;
   this->is_null_   = other.is_null_;
   switch (this->attr_type_) {
-    case AttrType::CHARS: {
+    case AttrType::CHARS:
+    case AttrType::TEXTS: {
       set_string_from_other(other);
     } break;
 
@@ -101,6 +103,7 @@ void Value::reset()
 {
   switch (attr_type_) {
     case AttrType::CHARS:
+    case AttrType::TEXTS:
       if (own_data_ && value_.pointer_value_ != nullptr) {
         delete[] value_.pointer_value_;
         value_.pointer_value_ = nullptr;
@@ -120,6 +123,10 @@ void Value::set_data(char *data, int length)
   switch (attr_type_) {
     case AttrType::CHARS: {
       set_string(data, length);
+    } break;
+    case AttrType::TEXTS: {
+      set_string(data, length);
+      attr_type_ = AttrType::TEXTS;
     } break;
     case AttrType::INTS: {
       value_.int_value_ = *(int *)data;
@@ -226,6 +233,10 @@ void Value::set_value(const Value &value)
     case AttrType::CHARS: {
       set_string(value.get_string().c_str());
     } break;
+    case AttrType::TEXTS: {
+      set_string(value.get_string().c_str());
+      attr_type_ = AttrType::TEXTS;
+    } break;
     case AttrType::BOOLEANS: {
       set_boolean(value.get_boolean());
     } break;
@@ -240,7 +251,7 @@ void Value::set_value(const Value &value)
 
 void Value::set_string_from_other(const Value &other)
 {
-  ASSERT(attr_type_ == AttrType::CHARS, "attr type is not CHARS");
+  ASSERT(attr_type_ == AttrType::CHARS || attr_type_ == AttrType::TEXTS, "attr type is not a string type");
   // 空串也要分配（length_ == 0 时是一个只有结束符的缓冲区），否则拷贝出来的 Value 持有空指针，
   // 后面 memcpy(…, value.data(), …) 之类的使用会崩溃
   if (own_data_ && other.value_.pointer_value_ != nullptr) {
@@ -253,7 +264,8 @@ void Value::set_string_from_other(const Value &other)
 char *Value::data() const
 {
   switch (attr_type_) {
-    case AttrType::CHARS: {
+    case AttrType::CHARS:
+    case AttrType::TEXTS: {
       return value_.pointer_value_;
     } break;
     default: {
@@ -292,7 +304,8 @@ int Value::compare(const Value &other) const
 int Value::get_int() const
 {
   switch (attr_type_) {
-    case AttrType::CHARS: {
+    case AttrType::CHARS:
+    case AttrType::TEXTS: {
       try {
         return (int)(stol(value_.pointer_value_));
       } catch (exception const &ex) {
@@ -323,7 +336,8 @@ int Value::get_int() const
 float Value::get_float() const
 {
   switch (attr_type_) {
-    case AttrType::CHARS: {
+    case AttrType::CHARS:
+    case AttrType::TEXTS: {
       try {
         return stof(value_.pointer_value_);
       } catch (exception const &ex) {
@@ -352,14 +366,15 @@ string Value::get_string() const { return this->to_string(); }
 
 string_t Value::get_string_t() const
 {
-  ASSERT(attr_type_ == AttrType::CHARS, "attr type is not CHARS");
+  ASSERT(attr_type_ == AttrType::CHARS || attr_type_ == AttrType::TEXTS, "attr type is not a string type");
   return string_t(value_.pointer_value_, length_);
 }
 
 bool Value::get_boolean() const
 {
   switch (attr_type_) {
-    case AttrType::CHARS: {
+    case AttrType::CHARS:
+    case AttrType::TEXTS: {
       try {
         float val = stof(value_.pointer_value_);
         if (val >= EPSILON || val <= -EPSILON) {

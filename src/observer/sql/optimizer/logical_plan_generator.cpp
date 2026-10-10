@@ -40,6 +40,8 @@ See the Mulan PSL v2 for more details. */
 
 #include "sql/expr/expression_iterator.h"
 
+#include <algorithm>
+
 using namespace std;
 using namespace common;
 
@@ -97,40 +99,15 @@ RC LogicalPlanGenerator::create_plan(CalcStmt *calc_stmt, unique_ptr<LogicalOper
 
 RC LogicalPlanGenerator::create_plan(SelectStmt *select_stmt, unique_ptr<LogicalOperator> &logical_operator)
 {
-  unique_ptr<LogicalOperator> *last_oper = nullptr;
+  unique_ptr<LogicalOperator> table_oper;
 
-  unique_ptr<LogicalOperator> table_oper(nullptr);
-  last_oper = &table_oper;
-  unique_ptr<LogicalOperator> predicate_oper;
-
-  RC rc = create_plan(select_stmt->filter_stmt(), predicate_oper);
+  RC rc = create_scan_and_filter_plan(select_stmt, table_oper);
   if (OB_FAIL(rc)) {
-    LOG_WARN("failed to create predicate logical plan. rc=%s", strrc(rc));
+    LOG_WARN("failed to create scan and filter plan. rc=%s", strrc(rc));
     return rc;
   }
 
-  const vector<Table *> &tables = select_stmt->tables();
-  for (Table *table : tables) {
-
-    unique_ptr<LogicalOperator> table_get_oper(new TableGetLogicalOperator(table, ReadWriteMode::READ_ONLY));
-    if (table_oper == nullptr) {
-      table_oper = std::move(table_get_oper);
-    } else {
-      JoinLogicalOperator *join_oper = new JoinLogicalOperator;
-      join_oper->add_child(std::move(table_oper));
-      join_oper->add_child(std::move(table_get_oper));
-      table_oper = unique_ptr<LogicalOperator>(join_oper);
-    }
-  }
-
-
-  if (predicate_oper) {
-    if (*last_oper) {
-      predicate_oper->add_child(std::move(*last_oper));
-    }
-
-    last_oper = &predicate_oper;
-  }
+  unique_ptr<LogicalOperator> *last_oper = &table_oper;
 
   unique_ptr<LogicalOperator> group_by_oper;
   rc = create_group_by_plan(select_stmt, group_by_oper);
@@ -186,69 +163,13 @@ RC LogicalPlanGenerator::create_plan(SelectStmt *select_stmt, unique_ptr<Logical
 
 RC LogicalPlanGenerator::create_plan(FilterStmt *filter_stmt, unique_ptr<LogicalOperator> &logical_operator)
 {
-  RC                                  rc = RC::SUCCESS;
+  RC                             rc = RC::SUCCESS;
   vector<unique_ptr<Expression>> cmp_exprs;
-  const vector<FilterUnit *>    &filter_units = filter_stmt->filter_units();
-  for (const FilterUnit *filter_unit : filter_units) {
-    const FilterObj &filter_obj_left  = filter_unit->left();
-    const FilterObj &filter_obj_right = filter_unit->right();
-
-    unique_ptr<Expression> left(filter_obj_left.is_attr
-                                    ? static_cast<Expression *>(new FieldExpr(filter_obj_left.field))
-                                    : static_cast<Expression *>(new ValueExpr(filter_obj_left.value)));
-
-    unique_ptr<Expression> right(filter_obj_right.is_attr
-                                     ? static_cast<Expression *>(new FieldExpr(filter_obj_right.field))
-                                     : static_cast<Expression *>(new ValueExpr(filter_obj_right.value)));
-
-    // NULL 没有类型，不做隐式转换；is [not] null 只看左边的值是不是 NULL，两边类型不用一致
-    auto is_null_literal = [](const unique_ptr<Expression> &expr) {
-      return expr->type() == ExprType::VALUE && static_cast<ValueExpr *>(expr.get())->get_value().is_null();
-    };
-    const bool skip_cast = filter_unit->comp() == IS_NULL || filter_unit->comp() == IS_NOT_NULL ||
-                           is_null_literal(left) || is_null_literal(right);
-
-    if (!skip_cast && left->value_type() != right->value_type()) {
-      auto left_to_right_cost = implicit_cast_cost(left->value_type(), right->value_type());
-      auto right_to_left_cost = implicit_cast_cost(right->value_type(), left->value_type());
-      if (left_to_right_cost <= right_to_left_cost && left_to_right_cost != INT32_MAX) {
-        ExprType left_type = left->type();
-        auto cast_expr = make_unique<CastExpr>(std::move(left), right->value_type());
-        if (left_type == ExprType::VALUE) {
-          Value left_val;
-          if (OB_FAIL(rc = cast_expr->try_get_value(left_val)))
-          {
-            LOG_WARN("failed to get value from left child", strrc(rc));
-            return rc;
-          }
-          left = make_unique<ValueExpr>(left_val);
-        } else {
-          left = std::move(cast_expr);
-        }
-      } else if (right_to_left_cost < left_to_right_cost && right_to_left_cost != INT32_MAX) {
-        ExprType right_type = right->type();
-        auto cast_expr = make_unique<CastExpr>(std::move(right), left->value_type());
-        if (right_type == ExprType::VALUE) {
-          Value right_val;
-          if (OB_FAIL(rc = cast_expr->try_get_value(right_val)))
-          {
-            LOG_WARN("failed to get value from right child", strrc(rc));
-            return rc;
-          }
-          right = make_unique<ValueExpr>(right_val);
-        } else {
-          right = std::move(cast_expr);
-        }
-
-      } else {
-        rc = RC::UNSUPPORTED;
-        LOG_WARN("unsupported cast from %s to %s", attr_type_to_string(left->value_type()), attr_type_to_string(right->value_type()));
-        return rc;
-      }
+  if (filter_stmt != nullptr) {
+    rc = create_filter_expressions(filter_stmt->filter_units(), cmp_exprs);
+    if (OB_FAIL(rc)) {
+      return rc;
     }
-
-    ComparisonExpr *cmp_expr = new ComparisonExpr(filter_unit->comp(), std::move(left), std::move(right));
-    cmp_exprs.emplace_back(cmp_expr);
   }
 
   unique_ptr<PredicateLogicalOperator> predicate_oper;
@@ -259,6 +180,250 @@ RC LogicalPlanGenerator::create_plan(FilterStmt *filter_stmt, unique_ptr<Logical
 
   logical_operator = std::move(predicate_oper);
   return rc;
+}
+
+RC LogicalPlanGenerator::create_filter_expressions(
+    const vector<FilterUnit *> &filter_units, vector<unique_ptr<Expression>> &expressions)
+{
+  RC rc = RC::SUCCESS;
+  for (const FilterUnit *filter_unit : filter_units) {
+    unique_ptr<Expression> expression;
+    rc = create_filter_unit_expression(filter_unit, expression);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("failed to create filter expression. rc=%s", strrc(rc));
+      return rc;
+    }
+    expressions.emplace_back(std::move(expression));
+  }
+  return rc;
+}
+
+RC LogicalPlanGenerator::create_filter_unit_expression(const FilterUnit *filter_unit, unique_ptr<Expression> &expression)
+{
+  RC rc = RC::SUCCESS;
+
+  const FilterObj &filter_obj_left  = filter_unit->left();
+  const FilterObj &filter_obj_right = filter_unit->right();
+
+  unique_ptr<Expression> left(filter_obj_left.is_attr
+                                  ? static_cast<Expression *>(new FieldExpr(filter_obj_left.field))
+                                  : static_cast<Expression *>(new ValueExpr(filter_obj_left.value)));
+
+  unique_ptr<Expression> right(filter_obj_right.is_attr
+                                   ? static_cast<Expression *>(new FieldExpr(filter_obj_right.field))
+                                   : static_cast<Expression *>(new ValueExpr(filter_obj_right.value)));
+
+  // NULL 没有类型，不做隐式转换；is [not] null 只看左边的值是不是 NULL，两边类型不用一致
+  auto is_null_literal = [](const unique_ptr<Expression> &expr) {
+    return expr->type() == ExprType::VALUE && static_cast<ValueExpr *>(expr.get())->get_value().is_null();
+  };
+  const bool skip_cast = filter_unit->comp() == IS_NULL || filter_unit->comp() == IS_NOT_NULL ||
+                         is_null_literal(left) || is_null_literal(right);
+
+  if (!skip_cast && left->value_type() != right->value_type()) {
+    auto left_to_right_cost = implicit_cast_cost(left->value_type(), right->value_type());
+    auto right_to_left_cost = implicit_cast_cost(right->value_type(), left->value_type());
+    if (left_to_right_cost <= right_to_left_cost && left_to_right_cost != INT32_MAX) {
+      ExprType left_type = left->type();
+      auto cast_expr = make_unique<CastExpr>(std::move(left), right->value_type());
+      if (left_type == ExprType::VALUE) {
+        Value left_val;
+        if (OB_FAIL(rc = cast_expr->try_get_value(left_val)))
+        {
+          LOG_WARN("failed to get value from left child", strrc(rc));
+          return rc;
+        }
+        left = make_unique<ValueExpr>(left_val);
+      } else {
+        left = std::move(cast_expr);
+      }
+    } else if (right_to_left_cost < left_to_right_cost && right_to_left_cost != INT32_MAX) {
+      ExprType right_type = right->type();
+      auto cast_expr = make_unique<CastExpr>(std::move(right), left->value_type());
+      if (right_type == ExprType::VALUE) {
+        Value right_val;
+        if (OB_FAIL(rc = cast_expr->try_get_value(right_val)))
+        {
+          LOG_WARN("failed to get value from right child", strrc(rc));
+          return rc;
+        }
+        right = make_unique<ValueExpr>(right_val);
+      } else {
+        right = std::move(cast_expr);
+      }
+
+    } else {
+      LOG_WARN("unsupported cast from %s to %s", attr_type_to_string(left->value_type()), attr_type_to_string(right->value_type()));
+      return RC::UNSUPPORTED;
+    }
+  }
+
+  expression.reset(new ComparisonExpr(filter_unit->comp(), std::move(left), std::move(right)));
+  return rc;
+}
+
+RC LogicalPlanGenerator::create_scan_and_filter_plan(SelectStmt *select_stmt, unique_ptr<LogicalOperator> &logical_operator)
+{
+  const vector<Table *> &tables      = select_stmt->tables();
+  FilterStmt            *filter_stmt = select_stmt->filter_stmt();
+
+  // 单表（或没有表）沿用原来的计划：所有条件放在扫描之上的一个谓词里，
+  // 现有的 PredicatePushdownRewriter 会把单表条件下推到扫描算子。
+  if (tables.size() <= 1) {
+    unique_ptr<LogicalOperator> predicate_oper;
+    RC rc = create_plan(filter_stmt, predicate_oper);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("failed to create predicate logical plan. rc=%s", strrc(rc));
+      return rc;
+    }
+
+    unique_ptr<LogicalOperator> table_oper;
+    if (!tables.empty()) {
+      table_oper = unique_ptr<LogicalOperator>(new TableGetLogicalOperator(tables[0], ReadWriteMode::READ_ONLY));
+    }
+
+    if (predicate_oper) {
+      if (table_oper) {
+        predicate_oper->add_child(std::move(table_oper));
+      }
+      table_oper = std::move(predicate_oper);
+    }
+
+    logical_operator = std::move(table_oper);
+    return RC::SUCCESS;
+  }
+
+  // 多表：按条件引用的表集合拆分，下推到扫描和对应的连接步骤。
+  // 否则会先做完整笛卡尔积再过滤，官方 6 表用例（每表 100 行）会爆掉。
+  static const vector<FilterUnit *> empty_units;
+  const vector<FilterUnit *>       &filter_units = (filter_stmt != nullptr) ? filter_stmt->filter_units() : empty_units;
+
+  const size_t                 table_count = tables.size();
+  vector<vector<FilterUnit *>> table_units(table_count);  ///< 只引用一张表的条件，下推到该表的扫描
+
+  struct PendingJoinUnit
+  {
+    FilterUnit           *unit   = nullptr;
+    vector<const Table *> tables;  ///< 条件引用的表集合
+  };
+  vector<FilterUnit *>    const_units;    ///< 不引用任何表（常量条件，如 1=1 / 1=0），放在最上层的谓词
+  vector<PendingJoinUnit> pending_units;  ///< 引用多张表，挂在"所有引用表都齐了"的第一个连接步骤上
+
+  auto collect_tables = [](const FilterObj &obj, vector<const Table *> &out) {
+    if (obj.is_attr && obj.field.table() != nullptr) {
+      const Table *table = obj.field.table();
+      if (std::find(out.begin(), out.end(), table) == out.end()) {
+        out.push_back(table);
+      }
+    }
+  };
+
+  for (FilterUnit *unit : filter_units) {
+    vector<const Table *> refs;
+    collect_tables(unit->left(), refs);
+    collect_tables(unit->right(), refs);
+
+    if (refs.empty()) {
+      const_units.push_back(unit);
+      continue;
+    }
+
+    if (refs.size() == 1) {
+      auto iter = std::find(tables.begin(), tables.end(), refs[0]);
+      if (iter != tables.end()) {
+        table_units[iter - tables.begin()].push_back(unit);
+        continue;
+      }
+    }
+
+    PendingJoinUnit pending;
+    pending.unit   = unit;
+    pending.tables = std::move(refs);
+    pending_units.push_back(std::move(pending));
+  }
+
+  // 每张表一个扫描算子，单表条件下推成扫描的谓词
+  vector<unique_ptr<LogicalOperator>> table_opers(table_count);
+  for (size_t i = 0; i < table_count; i++) {
+    auto table_get = make_unique<TableGetLogicalOperator>(tables[i], ReadWriteMode::READ_ONLY);
+    if (!table_units[i].empty()) {
+      vector<unique_ptr<Expression>> predicates;
+      RC                             rc = create_filter_expressions(table_units[i], predicates);
+      if (OB_FAIL(rc)) {
+        LOG_WARN("failed to create table scan predicates. rc=%s", strrc(rc));
+        return rc;
+      }
+      table_get->set_predicates(std::move(predicates));
+    }
+    table_opers[i] = std::move(table_get);
+  }
+
+  // 左深连接链：((t0 ⋈ t1) ⋈ t2) ...，每个连接步骤结束时，把"引用表已经齐全"的条件挂在这个连接之上
+  unique_ptr<LogicalOperator> current = std::move(table_opers[0]);
+  vector<bool>                placed(pending_units.size(), false);
+
+  for (size_t i = 1; i < table_count; i++) {
+    auto join_oper = make_unique<JoinLogicalOperator>();
+    join_oper->add_child(std::move(current));
+    join_oper->add_child(std::move(table_opers[i]));
+    current = std::move(join_oper);
+
+    // 当前连接步骤里的表集合是 tables[0..i]
+    vector<FilterUnit *> step_units;
+    for (size_t j = 0; j < pending_units.size(); j++) {
+      if (placed[j]) {
+        continue;
+      }
+      bool all_present = true;
+      for (const Table *ref : pending_units[j].tables) {
+        if (std::find(tables.begin(), tables.begin() + i + 1, ref) == tables.begin() + i + 1) {
+          all_present = false;
+          break;
+        }
+      }
+      if (all_present) {
+        step_units.push_back(pending_units[j].unit);
+        placed[j] = true;
+      }
+    }
+
+    if (!step_units.empty()) {
+      vector<unique_ptr<Expression>> cmp_exprs;
+      RC                             rc = create_filter_expressions(step_units, cmp_exprs);
+      if (OB_FAIL(rc)) {
+        LOG_WARN("failed to create join predicates. rc=%s", strrc(rc));
+        return rc;
+      }
+      unique_ptr<ConjunctionExpr> conjunction_expr(new ConjunctionExpr(ConjunctionExpr::Type::AND, cmp_exprs));
+      auto predicate_oper = make_unique<PredicateLogicalOperator>(std::move(conjunction_expr));
+      predicate_oper->add_child(std::move(current));
+      current = std::move(predicate_oper);
+    }
+  }
+
+  // 常量条件（不引用任何表）以及任何没能挂到连接上的兜底条件，放在最上层的一个谓词里
+  vector<FilterUnit *> top_units = const_units;
+  for (size_t j = 0; j < pending_units.size(); j++) {
+    if (!placed[j]) {
+      top_units.push_back(pending_units[j].unit);
+    }
+  }
+
+  if (!top_units.empty()) {
+    vector<unique_ptr<Expression>> cmp_exprs;
+    RC                             rc = create_filter_expressions(top_units, cmp_exprs);
+    if (OB_FAIL(rc)) {
+      LOG_WARN("failed to create top predicates. rc=%s", strrc(rc));
+      return rc;
+    }
+    unique_ptr<ConjunctionExpr> conjunction_expr(new ConjunctionExpr(ConjunctionExpr::Type::AND, cmp_exprs));
+    auto predicate_oper = make_unique<PredicateLogicalOperator>(std::move(conjunction_expr));
+    predicate_oper->add_child(std::move(current));
+    current = std::move(predicate_oper);
+  }
+
+  logical_operator = std::move(current);
+  return RC::SUCCESS;
 }
 
 int LogicalPlanGenerator::implicit_cast_cost(AttrType from, AttrType to)

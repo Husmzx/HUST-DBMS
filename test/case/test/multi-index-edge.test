@@ -1,0 +1,297 @@
+# A composite index that holds a text column is not covered here: MySQL rejects a
+# TEXT key without a prefix length, and MiniOB aborts when a text column carries an
+# index at all (assertion in storage/buffer/frame.cpp). No MySQL expectation exists,
+# so no deviation code applies. See the multi-index test report.
+
+-- echo 1. one, two and three index columns over int/float/char/date; a single index beside multi ones
+create table mi_e1(id int, col1 int, col2 float, col3 char(4), col4 date, col5 int);
+create index mi_e1_i1 on mi_e1(col1);
+create index mi_e1_i12 on mi_e1(col1,col2);
+create index mi_e1_i345 on mi_e1(col3,col4,col5);
+create table mi_e1_plain(id int, col1 int, col2 float, col3 char(4), col4 date, col5 int);
+insert into mi_e1 values(1,1,11.5,'a','2021-01-02',1);
+insert into mi_e1 values(2,1,16.5,'x','2021-01-02',1);
+insert into mi_e1 values(3,1,11.25,'h','2023-01-02',10);
+insert into mi_e1 values(4,2,12.25,'e','2022-01-04',13);
+insert into mi_e1 values(5,3,14.5,'d','2020-04-02',12);
+insert into mi_e1 values(6,2,13.5,'b','2021-06-07',5);
+insert into mi_e1_plain values(1,1,11.5,'a','2021-01-02',1);
+insert into mi_e1_plain values(2,1,16.5,'x','2021-01-02',1);
+insert into mi_e1_plain values(3,1,11.25,'h','2023-01-02',10);
+insert into mi_e1_plain values(4,2,12.25,'e','2022-01-04',13);
+insert into mi_e1_plain values(5,3,14.5,'d','2020-04-02',12);
+insert into mi_e1_plain values(6,2,13.5,'b','2021-06-07',5);
+-- sort select * from mi_e1;
+-- sort select * from mi_e1_plain;
+-- sort select * from mi_e1 where col1=1;
+-- sort select * from mi_e1_plain where col1=1;
+-- sort select * from mi_e1 where col1=1 and col2=11.5;
+-- sort select * from mi_e1_plain where col1=1 and col2=11.5;
+-- sort select * from mi_e1 where col1=1 and col2>11.5;
+-- sort select * from mi_e1_plain where col1=1 and col2>11.5;
+-- sort select * from mi_e1 where col1=1 and col2>11.25 and col2<16.5;
+-- sort select * from mi_e1_plain where col1=1 and col2>11.25 and col2<16.5;
+-- sort select * from mi_e1 where col3='a' and col4='2021-01-02' and col5=1;
+-- sort select * from mi_e1_plain where col3='a' and col4='2021-01-02' and col5=1;
+-- sort select * from mi_e1 where col3='a' and col4>='2020-01-01';
+-- sort select * from mi_e1_plain where col3='a' and col4>='2020-01-01';
+-- sort select * from mi_e1 where col4='2021-01-02';
+-- sort select * from mi_e1_plain where col4='2021-01-02';
+-- sort select * from mi_e1 where col2<14.0;
+-- sort select * from mi_e1_plain where col2<14.0;
+select count(*) from mi_e1;
+select count(*) from mi_e1_plain;
+
+-- echo 2. the index is built after the table holds rows: the backfill must match a full scan
+create table mi_e2(id int, col1 int, col2 float, col3 char(4), col4 date, col5 int);
+create table mi_e2_plain(id int, col1 int, col2 float, col3 char(4), col4 date, col5 int);
+insert into mi_e2 values(1,1,11.5,'a','2021-01-02',1);
+insert into mi_e2 values(2,1,16.5,'x','2021-01-02',1);
+insert into mi_e2 values(3,1,11.25,'h','2023-01-02',10);
+insert into mi_e2 values(4,2,12.25,'e','2022-01-04',13);
+insert into mi_e2 values(5,3,14.5,'d','2020-04-02',12);
+insert into mi_e2_plain values(1,1,11.5,'a','2021-01-02',1);
+insert into mi_e2_plain values(2,1,16.5,'x','2021-01-02',1);
+insert into mi_e2_plain values(3,1,11.25,'h','2023-01-02',10);
+insert into mi_e2_plain values(4,2,12.25,'e','2022-01-04',13);
+insert into mi_e2_plain values(5,3,14.5,'d','2020-04-02',12);
+create index mi_e2_i12 on mi_e2(col1,col2);
+create index mi_e2_i345 on mi_e2(col3,col4,col5);
+create index mi_e2_i45 on mi_e2(col4,col5);
+-- sort select * from mi_e2;
+-- sort select * from mi_e2 where col1=1;
+-- sort select * from mi_e2_plain where col1=1;
+-- sort select * from mi_e2 where col1=1 and col2=11.25;
+-- sort select * from mi_e2_plain where col1=1 and col2=11.25;
+-- sort select * from mi_e2 where col3='a' and col4='2021-01-02';
+-- sort select * from mi_e2_plain where col3='a' and col4='2021-01-02';
+-- sort select * from mi_e2 where col4='2021-01-02' and col5=1;
+-- sort select * from mi_e2_plain where col4='2021-01-02' and col5=1;
+-- sort select * from mi_e2 where col3='x';
+-- sort select * from mi_e2_plain where col3='x';
+-- sort select * from mi_e2 where col5=10;
+-- sort select * from mi_e2_plain where col5=10;
+
+-- echo 3. prefix matching: first column only, first two, all three, and no prefix at all
+create table mi_e3(id int, a int, b int, c int);
+create index mi_e3_abc on mi_e3(a,b,c);
+insert into mi_e3 values(1,1,1,1);
+insert into mi_e3 values(2,1,1,2);
+insert into mi_e3 values(3,1,2,1);
+insert into mi_e3 values(4,1,2,2);
+insert into mi_e3 values(5,2,1,1);
+insert into mi_e3 values(6,2,2,2);
+insert into mi_e3 values(7,3,3,3);
+-- sort select * from mi_e3 where a=1;
+-- sort select * from mi_e3 where a=1 and b=2;
+-- sort select * from mi_e3 where a=1 and b=2 and c=2;
+-- sort select * from mi_e3 where b=1 and c=1;
+-- sort select * from mi_e3 where c=1;
+-- sort select * from mi_e3 where b=2;
+-- sort select * from mi_e3 where a=1 and c=1;
+-- sort select * from mi_e3 where a>1;
+-- sort select * from mi_e3 where a>=1 and a<=2 and b=1;
+-- sort select * from mi_e3 where a=1 and b>1 and c=1;
+-- sort select * from mi_e3 where a=1 and b>=1 and b<=2 and c=2;
+-- sort select * from mi_e3 where a=1 and b=1;
+-- sort select * from mi_e3 where a=9;
+-- sort select * from mi_e3;
+select count(*) from mi_e3 where a=1;
+
+-- echo 4. insert, delete and update must keep the index level with the table; a missing key is no error
+create table mi_e4(id int, a int, b int, c char(4));
+create index mi_e4_ab on mi_e4(a,b);
+insert into mi_e4 values(1,1,1,'a');
+insert into mi_e4 values(2,1,2,'b');
+insert into mi_e4 values(3,2,1,'c');
+-- sort select * from mi_e4;
+insert into mi_e4 values(4,1,1,'d');
+-- sort select * from mi_e4 where a=1 and b=1;
+insert into mi_e4 values(5,2,2,'e');
+insert into mi_e4 values(6,3,3,'f');
+-- sort select * from mi_e4;
+delete from mi_e4 where a=1;
+-- sort select * from mi_e4;
+delete from mi_e4 where a=99 and b=2;
+delete from mi_e4 where id=90 and a=13;
+-- sort select * from mi_e4;
+update mi_e4 set b=9 where a=2;
+-- sort select * from mi_e4 where a=2;
+-- sort select * from mi_e4 where a=2 and b=9;
+-- sort select * from mi_e4 where a=2 and b=1;
+-- sort select * from mi_e4;
+update mi_e4 set a=9 where id=5;
+-- sort select * from mi_e4 where a=9;
+-- sort select * from mi_e4 where a=2;
+-- sort select * from mi_e4;
+delete from mi_e4 where a=9 and b=9;
+-- sort select * from mi_e4;
+insert into mi_e4 values(7,9,9,'g');
+-- sort select * from mi_e4 where a=9 and b=9;
+
+-- echo 5. an unknown column in a multi-column index fails and leaves no half-made index behind
+create table mi_e5(id int, col1 int, col2 int);
+insert into mi_e5 values(1,1,1);
+insert into mi_e5 values(2,2,2);
+create index mi_e5_bad on mi_e5(id,col7);
+select * from mi_e5;
+create index mi_e5_bad2 on mi_e5(col7,col8);
+select count(*) from mi_e5;
+create index mi_e5_bad3 on mi_e5(id,col7,col8);
+-- sort select * from mi_e5 where id=1;
+create index mi_e5_bad on mi_e5(id,col1);
+insert into mi_e5 values(3,3,3);
+-- sort select * from mi_e5 where id=3;
+-- sort select * from mi_e5;
+select count(*) from mi_e5;
+
+-- echo 6. a unique multi-column index judges the combination: (1,2) and (1,3) are free, a repeat is not
+create table mi_e6(id int, a int, b int);
+create unique index mi_e6_ab on mi_e6(a,b);
+insert into mi_e6 values(1,1,2);
+insert into mi_e6 values(2,1,3);
+insert into mi_e6 values(3,2,1);
+-- sort select * from mi_e6;
+insert into mi_e6 values(4,1,2);
+-- sort select * from mi_e6;
+insert into mi_e6 values(5,2,1);
+-- sort select * from mi_e6;
+insert into mi_e6 values(6,3,3),(7,3,3);
+-- sort select * from mi_e6;
+insert into mi_e6 values(6,3,3);
+-- sort select * from mi_e6;
+insert into mi_e6 values(8,1,4);
+-- sort select * from mi_e6;
+select count(*) from mi_e6;
+
+-- echo 6b. a NULL part makes two combination keys different, as MySQL counts them
+create table mi_e6n(id int, a int null, b int null);
+create unique index mi_e6n_ab on mi_e6n(a,b);
+insert into mi_e6n values(1,1,null);
+insert into mi_e6n values(2,1,null);
+insert into mi_e6n values(3,null,2);
+insert into mi_e6n values(4,null,2);
+insert into mi_e6n values(5,null,null);
+insert into mi_e6n values(6,null,null);
+-- sort select * from mi_e6n;
+insert into mi_e6n values(7,1,2);
+insert into mi_e6n values(8,1,2);
+-- sort select * from mi_e6n;
+insert into mi_e6n values(9,1,2);
+update mi_e6n set b=3 where id=7;
+-- sort select * from mi_e6n where a=1;
+select count(*) from mi_e6n;
+
+-- echo 7. a NULL part must not hide the row from a prefix query on the other column
+create table mi_e7(id int, a int null, b int null);
+create index mi_e7_ab on mi_e7(a,b);
+insert into mi_e7 values(1,1,2);
+insert into mi_e7 values(2,1,null);
+insert into mi_e7 values(3,null,3);
+insert into mi_e7 values(4,2,null);
+insert into mi_e7 values(5,null,null);
+-- sort select * from mi_e7;
+-- sort select * from mi_e7 where a=1;
+-- sort select * from mi_e7 where a=1 and b is null;
+-- sort select * from mi_e7 where a=1 and b=2;
+-- sort select * from mi_e7 where a is null;
+-- sort select * from mi_e7 where b=3;
+-- sort select * from mi_e7 where b is null;
+-- sort select * from mi_e7 where a<>1;
+delete from mi_e7 where a=1 and b is null;
+-- sort select * from mi_e7 where a=1;
+-- sort select * from mi_e7 where a is null;
+-- sort select * from mi_e7;
+update mi_e7 set b=7 where id=1;
+-- sort select * from mi_e7 where a=1;
+-- sort select * from mi_e7 where a=1 and b=7;
+-- sort select * from mi_e7 where a=1 and b=2;
+
+-- echo 8. drop a table that has a multi-column index, then build the same table and index again
+create table mi_e8(id int, a int, b char(4));
+create index mi_e8_ab on mi_e8(a,b);
+insert into mi_e8 values(1,1,'x');
+insert into mi_e8 values(2,2,'y');
+-- sort select * from mi_e8 where a=1;
+drop table mi_e8;
+select * from mi_e8;
+select count(*) from mi_e8;
+create table mi_e8(id int, a int, b char(4));
+create index mi_e8_ab on mi_e8(a,b);
+insert into mi_e8 values(3,7,'z');
+-- sort select * from mi_e8;
+-- sort select * from mi_e8 where a=7;
+-- sort select * from mi_e8 where a=1;
+insert into mi_e8 values(4,7,'w');
+-- sort select * from mi_e8 where a=7;
+
+-- echo 9. a date column inside a multi-column index, with equality and range lookups
+create table mi_e9(id int, d date, n int);
+create index mi_e9_dn on mi_e9(d,n);
+insert into mi_e9 values(1,'2020-01-01',1);
+insert into mi_e9 values(2,'2021-06-07',2);
+insert into mi_e9 values(3,'2023-12-31',3);
+insert into mi_e9 values(4,'2021-06-07',4);
+insert into mi_e9 values(5,'2019-05-05',5);
+-- sort select * from mi_e9;
+-- sort select * from mi_e9 where d='2021-06-07';
+-- sort select * from mi_e9 where d='2021-06-07' and n=4;
+-- sort select * from mi_e9 where d>'2020-01-01' and d<'2023-12-31';
+-- sort select * from mi_e9 where d>='2019-05-05' and d<='2021-06-07';
+-- sort select * from mi_e9 where d>='2019-05-05' and n=1;
+-- sort select * from mi_e9 where d>'2021-01-01' and n>2;
+-- sort select * from mi_e9 where n=1;
+-- sort select * from mi_e9 where d<'2021-06-07';
+delete from mi_e9 where d='2021-06-07';
+-- sort select * from mi_e9 where d='2021-06-07';
+-- sort select * from mi_e9 where d>'2019-01-01';
+update mi_e9 set d='2022-02-02' where id=1;
+-- sort select * from mi_e9 where d='2022-02-02';
+-- sort select * from mi_e9 where d='2020-01-01';
+
+-- echo 10. an unknown column beside a known one fails, and the name is free afterwards
+create table mi_e10(id int, n int);
+insert into mi_e10 values(1,1);
+insert into mi_e10 values(2,2);
+create index mi_e10_x on mi_e10(id,nope);
+select * from mi_e10;
+create index mi_e10_x on mi_e10(id,n);
+-- sort select * from mi_e10 where id=1;
+-- sort select * from mi_e10 where id=1 and n=1;
+insert into mi_e10 values(3,3);
+-- sort select * from mi_e10 where id=3 and n=3;
+select count(*) from mi_e10;
+
+-- echo 11. update a column that is part of a multi-column index, then read it back through the index
+create table mi_e11(id int, a int, b int);
+create index mi_e11_ab on mi_e11(a,b);
+insert into mi_e11 values(1,1,1);
+insert into mi_e11 values(2,1,2);
+insert into mi_e11 values(3,2,1);
+update mi_e11 set b=5 where a=1;
+-- sort select * from mi_e11 where a=1;
+-- sort select * from mi_e11 where a=1 and b=5;
+-- sort select * from mi_e11 where a=1 and b=2;
+-- sort select * from mi_e11;
+update mi_e11 set a=7 where b=1;
+-- sort select * from mi_e11 where a=7;
+-- sort select * from mi_e11 where a=2;
+-- sort select * from mi_e11 where a=7 and b=1;
+-- sort select * from mi_e11;
+update mi_e11 set a=0 where id=1;
+update mi_e11 set b=0 where id=1;
+-- sort select * from mi_e11 where a=0 and b=0;
+-- sort select * from mi_e11;
+update mi_e11 set a=7 where a=7;
+-- sort select * from mi_e11 where a=7;
+select count(*) from mi_e11;
+
+-- echo 12. after every failure above the server still answers
+select count(*) from mi_e1;
+select count(*) from mi_e5;
+select count(*) from mi_e6;
+select count(*) from mi_e10;
+select count(*) from mi_e11;
+-- sort select * from mi_e4;
+-- sort select * from mi_e8;
+-- sort select * from mi_e9;

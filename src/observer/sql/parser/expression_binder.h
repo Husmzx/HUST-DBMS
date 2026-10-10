@@ -34,9 +34,30 @@ public:
   void set_db(Db *db) { db_ = db; }
   Db  *db() const { return db_; }
 
+  /// 父查询的绑定上下文。相关子查询里的列在本层找不到时，顺着这条链往外层找。
+  void set_outer(BinderContext *outer) { outer_ = outer; }
+  BinderContext *outer() const { return outer_; }
+
+  /// 本层查询的层号：最外层是 0，每进一层子查询加一。
+  void set_level(int level) { level_ = level; }
+  int  level() const { return level_; }
+
+  /// 一条语句里所有子查询共享的外层元组栈（相关子查询每外层行重算时要往里压行）。
+  void set_sub_query_runtime(shared_ptr<SubQueryRuntime> runtime) { sub_query_runtime_ = std::move(runtime); }
+  const shared_ptr<SubQueryRuntime> &sub_query_runtime() const { return sub_query_runtime_; }
+
+  /// 顺链找表（从本层往外层）。找到就把它的层号写进 level。
+  Table *find_table_in_chain(const char *table_name, int *level) const;
+
+  /// 顺链找"哪一层有这一列"（从本层往外层，同一层里几张表都有这一列算歧义，返回 nullptr）。
+  Table *find_field_table_in_chain(const char *field_name, int *level) const;
+
 private:
-  vector<Table *> query_tables_;
-  Db             *db_ = nullptr;
+  vector<Table *>             query_tables_;
+  Db                         *db_ = nullptr;
+  BinderContext              *outer_ = nullptr;
+  int                         level_ = 0;
+  shared_ptr<SubQueryRuntime> sub_query_runtime_;
 };
 
 /**

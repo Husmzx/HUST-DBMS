@@ -226,12 +226,13 @@ RC LogicalPlanGenerator::create_filter_unit_expression(FilterUnit *filter_unit, 
 {
   RC rc = RC::SUCCESS;
 
-  // in / not in：子查询表达式本身就是整个谓词
+  // in / not in：子查询表达式本身就是整个谓词。
+  // 用 copy 不用 move：相关子查询每扫一行外层就要重新规划一次内层，FilterUnit 得能反复取用。
   if (filter_unit->sub_query_expr() != nullptr) {
     Expression *sub_query_expr = filter_unit->sub_query_expr().get();
     if (sub_query_expr->type() == ExprType::SUB_QUERY &&
         static_cast<SubQueryExpr *>(sub_query_expr)->mode() != SubQueryExpr::Mode::SCALAR) {
-      expression = std::move(filter_unit->sub_query_expr());
+      expression = filter_unit->sub_query_expr()->copy();
       return rc;
     }
   }
@@ -240,10 +241,11 @@ RC LogicalPlanGenerator::create_filter_unit_expression(FilterUnit *filter_unit, 
   const FilterObj &filter_obj_right = filter_unit->right();
 
   // 表达式操作数（1 = 5/4、col1-2 > 0、a > (select ...)）在 FilterStmt 里就绑好了，直接取；
-  // 其余条件还是"一边列一边常量"的老形状，现场拼出来
+  // 其余条件还是"一边列一边常量"的老形状，现场拼出来。
+  // 取用一律 copy：相关子查询每扫一行外层就要重新规划一次内层，FilterUnit 得能反复取用。
   unique_ptr<Expression> left;
   if (filter_unit->left_expr() != nullptr) {
-    left = std::move(filter_unit->left_expr());
+    left = filter_unit->left_expr()->copy();
   } else {
     left.reset(filter_obj_left.is_attr ? static_cast<Expression *>(new FieldExpr(filter_obj_left.field))
                                        : static_cast<Expression *>(new ValueExpr(filter_obj_left.value)));
@@ -252,9 +254,9 @@ RC LogicalPlanGenerator::create_filter_unit_expression(FilterUnit *filter_unit, 
   // 与子查询比较：子查询就是右边的操作数，类型转换逻辑照旧（子查询的值类型由它那一列决定）
   unique_ptr<Expression> right;
   if (filter_unit->right_expr() != nullptr) {
-    right = std::move(filter_unit->right_expr());
+    right = filter_unit->right_expr()->copy();
   } else if (filter_unit->sub_query_expr() != nullptr) {
-    right = std::move(filter_unit->sub_query_expr());
+    right = filter_unit->sub_query_expr()->copy();
   } else if (filter_obj_right.is_attr) {
     right.reset(new FieldExpr(filter_obj_right.field));
   } else {

@@ -33,6 +33,45 @@ Table *BinderContext::find_table(const char *table_name) const
   return *iter;
 }
 
+Table *BinderContext::find_table_in_chain(const char *table_name, int *level) const
+{
+  for (const BinderContext *ctx = this; ctx != nullptr; ctx = ctx->outer()) {
+    Table *table = ctx->find_table(table_name);
+    if (table != nullptr) {
+      if (level != nullptr) {
+        *level = ctx->level();
+      }
+      return table;
+    }
+  }
+  return nullptr;
+}
+
+Table *BinderContext::find_field_table_in_chain(const char *field_name, int *level) const
+{
+  for (const BinderContext *ctx = this; ctx != nullptr; ctx = ctx->outer()) {
+    Table *found = nullptr;
+    for (Table *candidate : ctx->query_tables()) {
+      if (nullptr == candidate->table_meta().field(field_name)) {
+        continue;
+      }
+      if (nullptr != found) {
+        // 同一层里几张表都有这一列：歧义（与不带表名的列在本层的规则一致）
+        LOG_INFO("column is ambiguous in level %d: %s", ctx->level(), field_name);
+        return nullptr;
+      }
+      found = candidate;
+    }
+    if (found != nullptr) {
+      if (level != nullptr) {
+        *level = ctx->level();
+      }
+      return found;
+    }
+  }
+  return nullptr;
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // 表头里的列名：单表查询不带表名（哪怕写成 t.id），多表查询每列都带表名（t1.id）。见《实验需求文档》§4
 static string field_display_name(const BinderContext &context, Table *table, const char *field_name)
@@ -159,9 +198,13 @@ RC ExpressionBinder::bind_unbound_field_expression(
   const char *field_name = unbound_field_expr->field_name();
 
   Table *table = nullptr;
+  int    level = context_.level();
   if (is_blank(table_name)) {
     if (context_.query_tables().size() == 1) {
       table = context_.query_tables()[0];
+      if (nullptr == table->table_meta().field(field_name)) {
+        table = nullptr;  // 本层这张表没有这一列，往下走去找外层
+      }
     } else {
       // 多表查询里不带表名的列：只有一张表有这一列才算数；几张表都有是歧义（MySQL: Column 'id' is ambiguous），
       // 都没有是未知列。where 条件里同样的规则在 FilterStmt 的 get_table_and_field。
@@ -175,6 +218,10 @@ RC ExpressionBinder::bind_unbound_field_expression(
         }
         table = candidate;
       }
+    }
+    if (nullptr == table) {
+      // 本层几层都没有这一列，再看外层（相关子查询引用父查询的列）
+      table = context_.find_field_table_in_chain(field_name, &level);
       if (nullptr == table) {
         LOG_INFO("no such field in any table of the from list: %s", field_name);
         return RC::SCHEMA_FIELD_MISSING;
@@ -183,9 +230,32 @@ RC ExpressionBinder::bind_unbound_field_expression(
   } else {
     table = context_.find_table(table_name);
     if (nullptr == table) {
-      LOG_INFO("no such table in from list: %s", table_name);
-      return RC::SCHEMA_TABLE_NOT_EXIST;
+      // 本层没有这张表，再看外层（相关子查询）
+      table = context_.find_table_in_chain(table_name, &level);
+      if (nullptr == table) {
+        LOG_INFO("no such table in from list: %s", table_name);
+        return RC::SCHEMA_TABLE_NOT_EXIST;
+      }
     }
+    if (nullptr == table->table_meta().field(field_name)) {
+      LOG_INFO("no such field in table: %s.%s", table_name, field_name);
+      return RC::SCHEMA_FIELD_MISSING;
+    }
+  }
+
+  // 命中外层的列：相关子查询，运行期从外层元组栈里取
+  if (level != context_.level()) {
+    if (0 == strcmp(field_name, "*")) {
+      LOG_WARN("a wildcard of the outer query is not supported in a sub query: %s.*", table_name);
+      return RC::UNSUPPORTED;
+    }
+    if (context_.sub_query_runtime() == nullptr) {
+      LOG_WARN("the outer column is used but there is no sub query runtime");
+      return RC::INTERNAL;
+    }
+    bound_expressions.emplace_back(
+        make_unique<OuterFieldExpr>(Field(table, table->table_meta().field(field_name)), level, context_.sub_query_runtime()));
+    return RC::SUCCESS;
   }
 
   if (0 == strcmp(field_name, "*")) {
@@ -524,13 +594,16 @@ RC ExpressionBinder::bind_unbound_sub_query_expression(
   auto unbound_sub_query_expr = static_cast<UnboundSubQueryExpr *>(expr.get());
 
   Stmt *stmt = nullptr;
-  RC    rc   = SelectStmt::create(context_.db(), *unbound_sub_query_expr->node(), stmt);
+  // 把本层的绑定上下文传下去：子查询里引用父查询的列时才能认出来（相关子查询）
+  RC rc = SelectStmt::create(context_.db(), *unbound_sub_query_expr->node(), stmt, &context_);
   if (OB_FAIL(rc)) {
     LOG_WARN("failed to create the statement of the sub query. rc=%s", strrc(rc));
     return rc;
   }
 
   shared_ptr<SelectStmt> select_stmt(static_cast<SelectStmt *>(stmt));
-  bound_expressions.emplace_back(make_unique<SubQueryExpr>(select_stmt, SubQueryExpr::Mode::SCALAR));
+  auto                   sub_query_expr = make_unique<SubQueryExpr>(select_stmt, SubQueryExpr::Mode::SCALAR);
+  sub_query_expr->set_outer_context(context_.level(), context_.sub_query_runtime());
+  bound_expressions.emplace_back(std::move(sub_query_expr));
   return RC::SUCCESS;
 }
